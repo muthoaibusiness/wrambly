@@ -315,7 +315,7 @@ services:
     volumes:
       - ${WARMBLY_PG_DATA:-postgres_data}:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U warmbly"]
+      test: ["CMD-SHELL", "pg_isready -U warmbly -d warmbly_dev"]
       interval: 5s
       timeout: 5s
       retries: 10
