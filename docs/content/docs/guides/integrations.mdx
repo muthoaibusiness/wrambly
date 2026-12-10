@@ -84,6 +84,7 @@ The active filters show as chips you can clear one at a time or all at once. Sea
 | Pipedrive | CRM | one-click OAuth | Upsert a person on reply or on demand, or run the workspace's whole CRM on Pipedrive ([Pipedrive mode](/guides/pipedrive/)) |
 | Close | CRM | API key | Upsert a lead on reply or on demand |
 | Apollo | Data | API key | Import saved lists and keep them in sync, and enrich contacts from Apollo with your own credits. See [Apollo](/guides/apollo/) |
+| CompanyEnrich | Data | API key | Research companies and people on demand, and enrich one existing contact using your own credits. See [CompanyEnrich](/guides/companyenrich/) |
 | Clay | Data | minted inbound URL and a table webhook | Turn rows from a Clay table into contacts, and send replies, bounces and meetings back to Clay. See [Clay](/guides/clay/) |
 | Zapier, Make, n8n | Automation | Warmbly API key | Fan events to that tool's webhook URL |
 | Slack | Notifications and assistant | one-click OAuth | Route notifications to channels or DMs, work inbox replies in a channel, and ask the AI assistant from Slack. See [Slack](/guides/slack/) |
@@ -91,6 +92,7 @@ The active filters show as chips you can clear one at a time or all at once. Sea
 | Calendly, Cal.com | Meetings | minted inbound URL | Track booked, rescheduled, and canceled calls |
 | MillionVerifier | Verification | API key | Check every contact's address through your pay-as-you-go credits instead of the built-in probe |
 | CleanMyList | Verification | API key | Verify contacts using your CleanMyList plan allowance and credits |
+| MailVeri | Verification | API key | Verify contacts using your MailVeri credits |
 
 Slack does more than post: it brings the [AI assistant](/guides/ai-assistant/) into Slack, mirrors [Unibox](/guides/unibox/) replies into a channel where the team can reply, label and draft, and each member links their own Slack account. Its setup and settings have their own guide, [Slack](/guides/slack/).
 
@@ -122,6 +124,14 @@ CleanMyList does not expose a balance through its API, so Warmbly omits the cred
 
 An account with nothing left is only visible when a check is refused, so Warmbly stops checking against it for 15 minutes rather than retrying every address. Topping up takes effect on the next pass after that. See the [CleanMyList API documentation](https://www.cleanmylist.io/developers) and [address verification](/guides/deliverability/#address-verification).
 
+### Connect MailVeri
+
+1. Create an API key in the [MailVeri dashboard](https://app.mailveri.com/api-keys/) under **Dashboard → API Keys**.
+2. In Warmbly, open **Integrations → MailVeri → Connect** and paste the key. Warmbly validates it with MailVeri's free balance request, so connecting spends nothing, and stores it encrypted.
+3. New contacts and re-verification requests use MailVeri. Each address uses one credit; a check that ends `UNKNOWN` costs nothing. `VALID` maps to deliverable, `INVALID` and `DISPOSABLE` to undeliverable, `ROLE_ACCOUNT`, `CATCH_ALL` and `FULL_INBOX` to risky, and `UNKNOWN` to unknown. Its 0 to 100 quality score is kept with the check result. The confidence Warmbly shows on the contact comes from Warmbly's own evidence score, as with the other services.
+
+MailVeri exposes its balance, so Warmbly shows the remaining credits on the connection and notices an empty account without spending a check. When the credits run out or the key is revoked, the connection is marked and the built-in check covers until it is fixed. See the [MailVeri API documentation](https://mailveri.com/docs/api) and [address verification](/guides/deliverability/#address-verification).
+
 ### One verifier at a time
 
 A workspace uses one verification service. Connecting a second one is refused while the first is connected, because which one ran would otherwise be decided by connection order alone and every check would quietly move to a different bill. Disconnect the current service first, then connect the new one.
@@ -134,7 +144,7 @@ A workspace uses one verification service. Connecting a second one is refused wh
 
 A community app is an [OAuth app](/api/oauth/) another team built on the Warmbly API and published. Opening one shows who built it, what it does, how many workspaces use it, and every permission it can ask for.
 
-**Install** opens the app's own install page. The app then sends you back to Warmbly's consent screen, where you approve exactly what it gets, the same as any OAuth app. Nothing is granted by opening the listing or clicking Install. A row reads **Installed** once anyone in your workspace has authorized the app, and you can remove your own access from the listing or under **Settings > OAuth apps > Authorized apps**.
+**Install** opens the app's own install page. The app then sends you back to Warmbly's consent screen, where you approve exactly what it gets, the same as any OAuth app. Starting and pausing campaigns is a separate **Launch and pause campaigns** option there, ticked when the app asks for it and unticked for an agent that registered itself, and you can withdraw it later with **Stop launching** without disconnecting the app. Nothing is granted by opening the listing or clicking Install. A row reads **Installed** once anyone in your workspace has authorized the app, and you can remove your own access from the listing or under **Settings > OAuth apps > Authorized apps**.
 
 Publishing an app does not put it in front of everyone. A published app is **link only**: its developer shares `/app/integrations/apps/<slug>` with the people who use it, and it stays out of the directory, search and recommendations. It joins the **Community apps** view in one of two ways:
 

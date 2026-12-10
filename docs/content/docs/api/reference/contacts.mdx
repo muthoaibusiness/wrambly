@@ -26,7 +26,7 @@ Every field is optional; an empty body matches all contacts in the organization.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `query` | string | No | Text search across core fields (name, email, company). |
-| `custom_field_filters` | array | No | Per custom-field filters: `{ "name", "value", "type" }` where `type` is one of `equal`, `starts_with`, `ends_with`, `contains`. |
+| `custom_field_filters` | array | No | Per custom-field filters: `{ "name", "value", "type" }` where `type` is one of `equal`, `not_equal`, `starts_with`, `ends_with`, `contains`, `not_contains`. Matching is case-insensitive except `equal` and `not_equal`, and `%` and `_` in the value match literally. A contact without the field matches `not_equal` and `not_contains`. An empty `name` or `value` drops the filter, and an unknown `type` reads as `contains`. |
 | `campaign_ids` | string[] | No | Contact must be in ALL of these campaigns. |
 | `lead_status` | string | No | Filter to one derived lead status: `pending`, `active`, `completed`, `replied`, `bounced`, `failed`, `paused`, `undeliverable`, or `unsubscribed`. Requires exactly one `campaign_ids` entry, otherwise the request is rejected with `lead_filter_requires_campaign`; an unknown value is rejected with `invalid_lead_status`. |
 | `engagement` | string | No | Filter by engagement inside that campaign: `opened`, `not_opened`, `clicked`, `not_clicked`, `replied`, `not_replied`, or `bounced`. `opened` means a human open (machine opens never count); the `not_*` values match only leads sent at least one step. Combines with `lead_status` as AND. Requires exactly one `campaign_ids` entry (`lead_filter_requires_campaign`); an unknown value is rejected with `invalid_engagement`. |
@@ -181,7 +181,7 @@ A JSON array of contact objects (at least one, up to the per-request maximum; an
 | `social` | object | No | Handles by channel, each `{"handle", "consent_basis"}`, for example `{"linkedin": {"handle": "jane-doe", "consent_basis": null}, "whatsapp": {"handle": "+447700900123", "consent_basis": "opt_in"}}`. Channels are `linkedin`, `instagram`, `whatsapp`, `telegram` and `facebook`; `consent_basis` is `opt_in`, `existing_conversation`, `imported_with_consent` or (Facebook only) `friend`. A handle that does not fit its channel answers `400` `invalid_social_handle`; see [social on contacts](/guides/social/#social-on-contacts) for the forms each takes. |
 | `subscribed` | boolean | No | Marketing-consent flag. Omit it to let a new contact default to subscribed and an existing one keep whatever it already had. |
 | `verification_status` | string | No | A verdict you already hold for the address, in Warmbly's vocabulary (`valid`, `risky`, `invalid`, `unknown`) or any known service's (`ok`, `catch-all`, `do_not_mail`, `deliverable`, `ok_for_all`, ...). Stored as an imported verdict that the background check leaves alone. A value no known service writes is rejected with `unknown_verification_status`. |
-| `verification_provider` | string | No | The vocabulary `verification_status` is written in: `zerobounce`, `millionverifier`, `cleanmylist`, `neverbounce`, `bouncer`, `kickbox`, `emailable`, `debounce`, `clearout`, `emaillistverify`, or `warmbly`. Omit it to have the value recognised by itself. An unknown name is rejected with `unknown_verification_provider`. |
+| `verification_provider` | string | No | The vocabulary `verification_status` is written in: `zerobounce`, `millionverifier`, `cleanmylist`, `mailveri`, `neverbounce`, `bouncer`, `kickbox`, `emailable`, `debounce`, `clearout`, `emaillistverify`, or `warmbly`. Omit it to have the value recognised by itself. An unknown name is rejected with `unknown_verification_provider`. |
 
 An address you already have is matched (lowercased) and enriched rather than duplicated: fields you send replace what is stored, fields you omit or send empty are left alone, and `custom_fields` is merged key by key. Use `PATCH /contacts/:id` to clear a value.
 
@@ -622,7 +622,7 @@ Reports which verifier checks this workspace's addresses and the contacts by ver
 }
 ```
 
-`provider` is `builtin`, `millionverifier`, or `cleanmylist`. `credits` is the connected service's remaining balance when available (omitted for CleanMyList); `provider_error` is set instead when the service is connected but unusable (a rejected key, no credits), in which case the built-in check is in use. `builtin_ready` says whether the built-in mailbox probe can run on this instance. `pending` counts contacts nobody has checked yet plus those with a re-check queued.
+`provider` is `builtin`, `millionverifier`, `cleanmylist`, or `mailveri`. `credits` is the connected service's remaining balance when available (omitted for CleanMyList); `provider_error` is set instead when the service is connected but unusable (a rejected key, no credits), in which case the built-in check is in use. `builtin_ready` says whether the built-in mailbox probe can run on this instance. `pending` counts contacts nobody has checked yet plus those with a re-check queued.
 
 ## Verify or override contacts
 
@@ -653,7 +653,7 @@ At least one contact must be selected (`no_contacts`). Marking leads deliverable
 }
 ```
 
-For `verify`, `verifier` names who runs the checks (`builtin`, `millionverifier`, or `cleanmylist`) and `verifier_label` its display name. When a verifier is connected but cannot be used right now, `verifier` is `builtin` and `verifier_error` says why (the same sentence as the overview's `provider_error`).
+For `verify`, `verifier` names who runs the checks (`builtin`, `millionverifier`, `cleanmylist`, or `mailveri`) and `verifier_label` its display name. When a verifier is connected but cannot be used right now, `verifier` is `builtin` and `verifier_error` says why (the same sentence as the overview's `provider_error`).
 
 ## Look up a contact by email
 
@@ -1283,6 +1283,8 @@ Each condition names a `field`, an `operator`, and either a `value` (scalar oper
 | segment | `segment` | `in`, `not_in` | `values`, segment ids; at most five levels deep, no loops |
 
 The location fields read where Warmbly places the contact from its record (a timezone, state, city, country or location custom field, then the phone number, then a country-code email domain; see [how a contact's location is worked out](/guides/regions-and-timezones/#how-a-contacts-location-is-worked-out)). `world_region` is one of `north_america`, `latin_america`, `emea`, `apac`, or `none` for a contact with no country; `country` is an ISO 3166-1 alpha-2 code; `timezone` is an IANA name, `UTC`, or an `Etc/GMT` fixed offset; `location_known` is false for a contact nothing places. A contact is placed again within a minute of its record changing.
+
+The shorthand operators `eq`, `ne`, `neq`, `ge` and `le` are accepted as `equals`, `not_equals`, `not_equals`, `gte` and `lte`. A segment is always stored and returned with the full names.
 
 Engagement counters add up every campaign the contact has been in, and opens count human opens only. Limits: 50 conditions per segment, 200 values per list condition, 200 segments per workspace. A condition that fails validation is rejected with `400` and a message naming the condition.
 

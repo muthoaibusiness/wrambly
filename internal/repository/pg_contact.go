@@ -1529,27 +1529,28 @@ func (r *contactRepository) buildContactFilter(ctx context.Context, orgID string
 		if name == "" || f.Value == "" || !utils.IsValidJSONKey(name) {
 			continue
 		}
+		field := fmt.Sprintf("c.custom_fields ->> $%d::text", argIndex)
 		var op, val string
 		switch f.Type {
 		case models.SearchContactsFilterTypeEqual:
-			op = "="
-			val = f.Value
+			op, val = "=", f.Value
+		case models.SearchContactsFilterTypeNotEqual:
+			// A contact without the field is not equal to the value either.
+			field = "COALESCE(" + field + ", '')"
+			op, val = "<>", f.Value
 		case models.SearchContactsFilterTypeStartsWith:
-			op = "ILIKE"
-			val = f.Value + "%"
+			op, val = "ILIKE", escapeLike(f.Value)+"%"
 		case models.SearchContactsFilterTypeEndsWith:
-			op = "ILIKE"
-			val = "%" + f.Value
-		case models.SearchContactsFilterTypeContains:
-			op = "ILIKE"
-			val = "%" + f.Value + "%"
+			op, val = "ILIKE", "%"+escapeLike(f.Value)
+		case models.SearchContactsFilterTypeNotContains:
+			field = "COALESCE(" + field + ", '')"
+			op, val = "NOT ILIKE", "%"+escapeLike(f.Value)+"%"
 		default:
-			op = "ILIKE"
-			val = "%" + f.Value + "%"
+			op, val = "ILIKE", "%"+escapeLike(f.Value)+"%"
 		}
 		// The key is a bound parameter, never interpolated: custom-field
 		// names are user data and now legitimately contain spaces.
-		whereClauses = append(whereClauses, fmt.Sprintf(`c.custom_fields ->> $%d::text %s $%d`, argIndex, op, argIndex+1))
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s %s $%d`, field, op, argIndex+1))
 		args = append(args, name, val)
 		argIndex += 2
 	}
@@ -3117,7 +3118,14 @@ func (r *contactRepository) BulkUpdate(ctx context.Context, userID string, orgID
 	if len(data.RemoveCampaigns) > 0 {
 		// Only pairs that actually held a lead are recorded as removals, so
 		// the automatic segment enrolment never re-adds a hand-removed lead
-		// while contacts merely listed in the request stay eligible.
+		// while contacts merely listed in the request stay eligible, unless
+		// the caller holds the listed contacts out.
+		held := `SELECT campaign_id, contact_id FROM gone`
+		if data.HoldOutListed {
+			held = `SELECT cam.id, c.id FROM contacts c, campaigns cam
+		         WHERE c.organization_id = $1 AND cam.organization_id = $1
+		           AND c.id = ANY($2) AND cam.id = ANY($3)`
+		}
 		if xerr := link(`WITH gone AS (
 		         DELETE FROM campaign_leads cl
 		         USING contacts c, campaigns cam
@@ -3130,7 +3138,7 @@ func (r *contactRepository) BulkUpdate(ctx context.Context, userID string, orgID
 		         RETURNING cl.contact_id, cl.campaign_id
 		         ), mark AS (
 		         INSERT INTO campaign_lead_removals (campaign_id, contact_id)
-		         SELECT campaign_id, contact_id FROM gone
+		         `+held+`
 		         ON CONFLICT (campaign_id, contact_id) DO UPDATE SET created_at = now()
 		         )
 		         SELECT contact_id, campaign_id FROM gone`,
@@ -3628,8 +3636,16 @@ func (r *contactRepository) ImportLookup(ctx context.Context, orgID, userID uuid
 
 // ContactImportUpdate is one imported row applied to an existing contact.
 type ContactImportUpdate struct {
-	ID      uuid.UUID
-	Contact models.AddContact
+	ID       uuid.UUID
+	Contact  models.AddContact
+	Expected *ContactImportSnapshot
+}
+
+// ContactImportSnapshot guards an explicit enrichment of an existing contact.
+type ContactImportSnapshot struct {
+	ID        uuid.UUID
+	Email     string
+	UpdatedAt time.Time
 }
 
 func (r *contactRepository) ImportUpdate(ctx context.Context, orgID uuid.UUID, rows []ContactImportUpdate) ([]bool, *errx.Error) {
@@ -3641,6 +3657,14 @@ func (r *contactRepository) ImportUpdate(ctx context.Context, orgID uuid.UUID, r
 	batch := &pgx.Batch{}
 	for i, row := range rows {
 		c := row.Contact
+		var expectedAt *time.Time
+		var expectedEmail string
+		if row.Expected != nil {
+			if row.Expected.ID != row.ID || row.ID == uuid.Nil || row.Expected.UpdatedAt.IsZero() || row.Expected.Email == "" {
+				return nil, errx.New(errx.BadRequest, "a current contact snapshot is required")
+			}
+			expectedAt, expectedEmail = &row.Expected.UpdatedAt, row.Expected.Email
+		}
 		fields := c.CustomFields
 		if fields == nil {
 			fields = map[string]string{}
@@ -3684,12 +3708,15 @@ func (r *contactRepository) ImportUpdate(ctx context.Context, orgID uuid.UUID, r
 			  is_catch_all = CASE WHEN $9::text <> '' THEN ($10::text = 'catch_all') ELSE is_catch_all END,
 			  verification_checked_at = CASE WHEN $9::text <> '' THEN NOW() ELSE verification_checked_at END,
 			  updated_at = NOW()
-			WHERE id = $1 AND organization_id = $2`,
+			WHERE id = $1 AND organization_id = $2
+			  AND ($13::timestamp IS NULL OR (updated_at = $13 AND email = $14))
+			  AND ($13::timestamp IS NULL OR octet_length((COALESCE(custom_fields, '{}'::jsonb) || $7::jsonb)::text) <= $15)`,
 			row.ID, orgID,
 			strings.TrimSpace(c.FirstName), strings.TrimSpace(c.LastName),
 			strings.TrimSpace(c.Company), strings.TrimSpace(c.Phone),
 			fields, c.Subscribed,
 			vStatus, vSub, vReason, vProvider,
+			expectedAt, expectedEmail, config.MaxContactSize,
 		)
 	}
 

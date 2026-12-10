@@ -31,6 +31,8 @@ type Status struct {
 	Reason string `json:"reason,omitempty"`
 	// SalesPaused is set while the operator has paused new purchases; everything already bought keeps working.
 	SalesPaused bool `json:"sales_paused"`
+	// MailboxOrdersPaused is set while new mailboxes cannot be ordered; domains alone still can.
+	MailboxOrdersPaused bool `json:"mailbox_orders_paused"`
 	// Locked is set with ReasonNotConfigured on a self-host, which shows buying as a feature to set up; a hosted instance hides it.
 	Locked bool `json:"locked"`
 	// CanConfigure is set with Locked for an instance admin who may add the GraphKit API key.
@@ -226,6 +228,10 @@ type DomainConnection struct {
 	ExpiresAt          *time.Time `json:"expires_at"`
 	CheckedAt          *time.Time `json:"checked_at"`
 	CurrentNameservers []string   `json:"current_nameservers"`
+	// DNSProvider is who serves the domain's DNS when the customer hosts it; nil when unknown or on Warmbly's nameservers.
+	DNSProvider *DNSProvider `json:"dns_provider"`
+	// RecordsCheck is the last check of records added by hand; nil for any other method.
+	RecordsCheck *RecordsCheck `json:"records_check"`
 }
 
 // DNSConflict is a record that blocks mail; RecordID is set when it can be removed here.
@@ -280,8 +286,11 @@ type Domain struct {
 // ConnectRequest is the body of POST /v1/store/domains/connect.
 type ConnectRequest struct {
 	Domain string `json:"domain"`
-	// Method is nameservers (move the domain's DNS here) or manual (add records at its DNS provider).
+	// Method is nameservers (move the domain's DNS here), cloudflare (Warmbly writes the records in the
+	// workspace's Cloudflare account) or manual (add records at its DNS provider).
 	Method string `json:"method"`
+	// CloudflareAccountID is required for cloudflare.
+	CloudflareAccountID *uuid.UUID `json:"cloudflare_account_id"`
 }
 
 // Mailbox is a purchased mailbox.
@@ -434,6 +443,13 @@ type SignIn struct {
 	Password        string  `json:"password"`
 	LoginURL        string  `json:"login_url"`
 	AdminConsoleURL *string `json:"admin_console_url"`
+	// AppPassword is what IMAP and SMTP accept for a Google mailbox; empty when the provider takes the password.
+	AppPassword   string           `json:"app_password"`
+	IMAP          *graphkit.Server `json:"imap"`
+	SMTP          *graphkit.Server `json:"smtp"`
+	TOTPSecret    *string          `json:"totp_secret"`
+	TOTPCode      *string          `json:"totp_code"`
+	TOTPExpiresAt *time.Time       `json:"totp_expires_at"`
 }
 
 // MailboxPatch is the body of PATCH /v1/store/mailboxes/:id.

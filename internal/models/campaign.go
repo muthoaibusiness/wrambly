@@ -87,6 +87,27 @@ func (w *ScheduleWindows) Scan(src any) error {
 	return nil
 }
 
+// EffectiveScheduleWindows is the schedule the campaign sends on: its
+// ScheduleWindows when set, else one window a day derived from the legacy
+// Monday-first Days bitmask and StartTime/EndTime. Empty means unconstrained.
+func (c *Campaign) EffectiveScheduleWindows() ScheduleWindows {
+	if !c.ScheduleWindows.IsEmpty() {
+		return c.ScheduleWindows
+	}
+	start := ClockMinutes(c.StartTime, 0)
+	end := ClockMinutes(c.EndTime, 0)
+	if end <= start {
+		return ScheduleWindows{}
+	}
+	var sw ScheduleWindows
+	for bit := 0; bit < 7; bit++ {
+		if c.Days == 0 || c.Days&(1<<uint(bit)) != 0 {
+			sw[(bit+1)%7] = []TimeInterval{{Start: start, End: end}}
+		}
+	}
+	return sw
+}
+
 type Campaign struct {
 	ID             uuid.UUID  `json:"id"`
 	UserID         string     `json:"user_id"`
@@ -96,8 +117,12 @@ type Campaign struct {
 	Description string `json:"description"`
 	Status      string `json:"status"`
 
-	StopOnReply       bool `json:"stop_on_reply"`
-	StopOnMeeting     bool `json:"stop_on_meeting"`
+	StopOnReply   bool `json:"stop_on_reply"`
+	StopOnMeeting bool `json:"stop_on_meeting"`
+
+	// StopOnCompanyReply stops a lead when anyone on its company domain replies.
+	StopOnCompanyReply bool `json:"stop_on_company_reply"`
+
 	OpenTracking      bool `json:"open_tracking"`
 	LinkTracking      bool `json:"link_tracking"`
 	TextOnly          bool `json:"text_only"`
@@ -211,6 +236,9 @@ type Campaign struct {
 	UTMCampaign string `json:"utm_campaign"`
 
 	LastStatusChangeAt *time.Time `json:"last_status_change_at,omitempty"`
+
+	// StepOrderLocked is set only on a single-campaign read: true once a step has been sent, when steps can no longer be reordered.
+	StepOrderLocked *bool `json:"step_order_locked,omitempty"`
 
 	UpdatedAt time.Time `json:"updated_at"`
 	CreatedAt time.Time `json:"created_at"`
@@ -438,8 +466,11 @@ type UpdateCampaign struct {
 	Description *string `json:"description"`
 	Status      *string `json:"status,omitempty"`
 
-	StopOnReply       *bool   `json:"stop_on_reply"`
-	StopOnMeeting     *bool   `json:"stop_on_meeting"`
+	StopOnReply   *bool `json:"stop_on_reply"`
+	StopOnMeeting *bool `json:"stop_on_meeting"`
+
+	StopOnCompanyReply *bool `json:"stop_on_company_reply"`
+
 	OpenTracking      *bool   `json:"open_tracking"`
 	LinkTracking      *bool   `json:"link_tracking"`
 	TextOnly          *bool   `json:"text_only"`
@@ -530,8 +561,11 @@ type CreateCampaign struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Sending rules / tracking
-	StopOnReply       *bool   `json:"stop_on_reply,omitempty"`
-	StopOnMeeting     *bool   `json:"stop_on_meeting,omitempty"`
+	StopOnReply   *bool `json:"stop_on_reply,omitempty"`
+	StopOnMeeting *bool `json:"stop_on_meeting,omitempty"`
+
+	StopOnCompanyReply *bool `json:"stop_on_company_reply,omitempty"`
+
 	OpenTracking      *bool   `json:"open_tracking,omitempty"`
 	LinkTracking      *bool   `json:"link_tracking,omitempty"`
 	TextOnly          *bool   `json:"text_only,omitempty"`

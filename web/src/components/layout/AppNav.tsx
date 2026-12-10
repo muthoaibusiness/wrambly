@@ -34,9 +34,11 @@ import {
     LockIcon,
     PanelLeftCloseIcon,
     PanelLeftOpenIcon,
+    SlidersHorizontalIcon,
     XIcon,
     ZapIcon,
 } from "lucide-react";
+import { featureForPath, useDisabledFeatures } from "@/lib/orgFeatures";
 import { type ReactElement, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useAppStore } from "@/stores";
@@ -163,6 +165,7 @@ const topItems: NavItem[] = [
         permission: "ACCESS_UNIBOX",
         permissionLabel: "Use unified inbox",
     },
+    { title: "Control Warmbly", url: "/app/control", icon: SlidersHorizontalIcon },
 ];
 
 const sections: NavSection[] = [
@@ -243,7 +246,7 @@ function NavTip({
 // the rail's centre in both and never moves while the label fades and clips.
 const ROW_BASE = "group relative flex items-center rounded-md text-[12.5px] transition-[width,height,gap,background-color,color] duration-200 ease-out motion-reduce:transition-none";
 const ICON_ROW = `${ROW_BASE} mx-3 w-8 h-8 px-[9px] gap-0`;
-const LABEL_ROW = `${ROW_BASE} mx-3 w-[calc(100%-1.5rem)] h-7 px-[9px] gap-2.5`;
+const LABEL_ROW = `${ROW_BASE} mx-3 w-[calc(100%-1.5rem)] h-8 px-[9px] gap-2.5`;
 const rowClass = (collapsed: boolean) => (collapsed ? ICON_ROW : LABEL_ROW);
 
 // Fades out fast on collapse, and back in once the column has room again.
@@ -823,7 +826,7 @@ function Section({
             transition={transition}
             inert={gone}
         >
-            <div className={first ? "" : "pt-4 border-t border-slate-200/50"}>
+            <div className={first ? "" : "pt-5 border-t border-slate-200/50"}>
                 {/* Collapsed, the hairline above the group carries the grouping
                     on its own: a tracked-uppercase label does not fit in 56px,
                     so the header shrinks away with the sidebar's width. */}
@@ -1298,6 +1301,14 @@ export function AppNav({ open = false, onClose }: { open?: boolean; onClose?: ()
     const iconOnly = collapsed && !isMobile;
     // Agency staff inside a client workspace get their way back to the agency in the drawer too.
     const { agency, staff } = useWorkspaceAgency();
+    const hidden = useDisabledFeatures();
+    const shown = useMemo(
+        () =>
+            sections
+                .map((s) => ({ ...s, items: s.items.filter((it) => !hidden.has(featureForPath(it.url) ?? "")) }))
+                .filter((s) => s.items.length > 0),
+        [hidden],
+    );
 
     return (
         <>
@@ -1366,12 +1377,12 @@ export function AppNav({ open = false, onClose }: { open?: boolean; onClose?: ()
             {/* Collapsed, pt-1 leaves room for the unread badge that sits
                 above the first row's corner, which the scroller would clip. */}
             <nav className={cn("flex-1 overflow-y-auto overflow-x-hidden pb-3 transition-[padding] duration-200 ease-out", iconOnly && "pt-1")}>
-                <div className="space-y-px">
+                <div className="space-y-px pb-2">
                     {topItems.map((it) => (
                         <NavRow key={it.url + it.title} item={it} collapsed={iconOnly} />
                     ))}
                 </div>
-                {sections.map((s, i) => (
+                {shown.map((s, i) => (
                     <Section
                         key={s.id}
                         section={s}

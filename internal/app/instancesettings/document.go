@@ -204,6 +204,35 @@ type MailboxSignin struct {
 	AutoVendorReconnect bool `json:"auto_vendor_reconnect"`
 }
 
+// Campaigns holds the campaign creation knobs.
+type Campaigns struct {
+	// DailyNewPerOrg caps campaigns one organization may create per UTC day,
+	// duplicates and cross-workspace copies included. Instance-wide on purpose:
+	// no organization override raises it. Zero resolves to the compiled default.
+	DailyNewPerOrg int `json:"daily_new_per_org"`
+}
+
+// DefaultCampaigns is the compiled campaign creation ceiling.
+func DefaultCampaigns() Campaigns {
+	return Campaigns{DailyNewPerOrg: config.DailyThrottleNewCampaigns}
+}
+
+// Normalize clamps the ceiling; zero and negative resolve to the compiled
+// default, so a document written before this section existed keeps 20.
+func (c *Campaigns) Normalize() {
+	if c.DailyNewPerOrg <= 0 {
+		c.DailyNewPerOrg = config.DailyThrottleNewCampaigns
+	}
+	c.DailyNewPerOrg = min(c.DailyNewPerOrg, config.DailyThrottleNewCampaignsMax)
+}
+
+// Warmup holds the warmup pool switches.
+type Warmup struct {
+	// PremiumPoolEnabled opens the Premium pool: its admission sweep runs and workspaces may buy a size.
+	// Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool.
+	PremiumPoolEnabled bool `json:"premium_pool_enabled"`
+}
+
 // Placement holds the inbox placement test knobs.
 type Placement struct {
 	// TestsPerMonthTrial and TestsPerMonthPaid are how many tests one workspace
@@ -309,12 +338,14 @@ type Document struct {
 	Invitations    Invitations    `json:"invitations"`
 	Access         Access         `json:"access"`
 	Sync           Sync           `json:"sync"`
+	Campaigns      Campaigns      `json:"campaigns"`
 	Retention      Retention      `json:"retention"`
 	Tracking       Tracking       `json:"tracking"`
 	Deliverability Deliverability `json:"deliverability"`
 	Placement      Placement      `json:"placement"`
 	Notifications  Notifications  `json:"notifications"`
 	MailboxSignin  MailboxSignin  `json:"mailbox_signin"`
+	Warmup         Warmup         `json:"warmup"`
 	Usage          Usage          `json:"usage"`
 	Store          StoreRetail    `json:"store"`
 }
@@ -330,11 +361,13 @@ func Defaults() Document {
 			AllowInvitedSignup: true,
 		},
 		Sync:           DefaultSync(),
+		Campaigns:      DefaultCampaigns(),
 		Retention:      DefaultRetention(),
 		Tracking:       DefaultTracking(),
 		Deliverability: DefaultDeliverability(),
 		Placement:      DefaultPlacement(),
 		MailboxSignin:  MailboxSignin{AutoVendorReconnect: true},
+		Warmup:         Warmup{PremiumPoolEnabled: true},
 		Usage:          DefaultUsage(),
 		Store:          DefaultStoreRetail(),
 	}
@@ -427,6 +460,7 @@ func (d *Document) Normalize() {
 		d.Invitations.TTLHours = TTLHoursMax
 	}
 	d.Sync.Normalize()
+	d.Campaigns.Normalize()
 	d.Retention.Normalize()
 	d.Tracking.Normalize()
 	d.Deliverability.Normalize()
@@ -519,6 +553,9 @@ type Patch struct {
 		FullCheckMinMinutes     *int `json:"full_check_min_minutes"`
 		FullCheckMaxMinutes     *int `json:"full_check_max_minutes"`
 	} `json:"sync"`
+	Campaigns *struct {
+		DailyNewPerOrg *int `json:"daily_new_per_org"`
+	} `json:"campaigns"`
 	Retention *struct {
 		EngagementEventDays *int `json:"engagement_event_days"`
 		FormEventDays       *int `json:"form_event_days"`
@@ -559,6 +596,9 @@ type Patch struct {
 	MailboxSignin *struct {
 		AutoVendorReconnect *bool `json:"auto_vendor_reconnect"`
 	} `json:"mailbox_signin"`
+	Warmup *struct {
+		PremiumPoolEnabled *bool `json:"premium_pool_enabled"`
+	} `json:"warmup"`
 	// Models and Units replace the whole list or map when present.
 	Usage *struct {
 		MarkupPercent *int                `json:"markup_percent"`
@@ -615,6 +655,9 @@ func (p Patch) Apply(doc Document) Document {
 		if p.Sync.FullCheckMaxMinutes != nil {
 			doc.Sync.FullCheckMaxMinutes = *p.Sync.FullCheckMaxMinutes
 		}
+	}
+	if p.Campaigns != nil && p.Campaigns.DailyNewPerOrg != nil {
+		doc.Campaigns.DailyNewPerOrg = *p.Campaigns.DailyNewPerOrg
 	}
 	if p.Retention != nil {
 		if p.Retention.EngagementEventDays != nil {
@@ -701,6 +744,9 @@ func (p Patch) Apply(doc Document) Document {
 	}
 	if p.MailboxSignin != nil && p.MailboxSignin.AutoVendorReconnect != nil {
 		doc.MailboxSignin.AutoVendorReconnect = *p.MailboxSignin.AutoVendorReconnect
+	}
+	if p.Warmup != nil && p.Warmup.PremiumPoolEnabled != nil {
+		doc.Warmup.PremiumPoolEnabled = *p.Warmup.PremiumPoolEnabled
 	}
 	if p.Usage != nil {
 		if p.Usage.MarkupPercent != nil {

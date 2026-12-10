@@ -30,6 +30,8 @@ export default interface Organization {
     // member with the Use AI permission sees and can continue every
     // assistant conversation in the workspace.
     assistant_shared_history?: boolean
+    // Dashboard tabs this workspace has hidden (manage_settings). The API and data are unaffected.
+    disabled_features?: string[]
     // Workspace timezone (manage_settings), an IANA name or "" when not set.
     // New campaigns start their schedule in it; a mailbox with no timezone of
     // its own keeps its warmup hours and working hours in it.

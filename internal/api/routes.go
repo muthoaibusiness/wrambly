@@ -652,9 +652,17 @@ func Run(
 				emails.GET("/client-links", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermReadEmails), h.ListConnectLinks)
 				emails.GET("/client-links/:id/uses", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermReadEmails), h.ListConnectLinkUses)
 				emails.POST("/client-links/:id/revoke", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), h.RevokeConnectLink)
+				// Importing from a saved inbox vendor connection takes no credential: each password is read from the vendor.
+				vendorImports := []gin.HandlerFunc{m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), h.RefuseMailboxLimitedKey()}
+				emails.GET("/vendors", append(vendorImports, h.ListMailboxVendors)...)
+				emails.GET("/vendors/:id/mailboxes", append(vendorImports, h.ListMailboxVendorMailboxes)...)
+				emails.POST("/vendors/:id/import", append(vendorImports, h.ImportMailboxVendorMailboxes)...)
+				emails.GET("/imports", append(vendorImports, h.ListMailboxImports)...)
+				emails.GET("/imports/:id/rows", append(vendorImports, h.ListMailboxImportRows)...)
 				emails.GET("/:id/track", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), middleware.RequireEmailAccountParam("id"), h.GetEmailTrackingDomain)
 				emails.PATCH("/:id/track", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailTrackingDomain)
 				emails.PATCH("/:id/direct-tracking", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailDirectTracking)
+				emails.PATCH("/:id/premium-pool", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.SetEmailPremiumPoolPreference)
 				// Write-scoped like the auth-check refresh: persisting the
 				// verdict is what routes real links through the custom host.
 				emails.POST("/:id/track/verify", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.VerifyEmailTrackingDomain)
@@ -727,9 +735,7 @@ func Run(
 			{
 				mailboxImports.POST("/preview", h.PreviewMailboxImport)
 				mailboxImports.POST("", h.CreateMailboxImport)
-				mailboxImports.GET("", h.ListMailboxImports)
 				mailboxImports.GET("/:id", h.GetMailboxImport)
-				mailboxImports.GET("/:id/rows", h.ListMailboxImportRows)
 				mailboxImports.PATCH("/:id/rows/:line", h.FixMailboxImportRow)
 				mailboxImports.POST("/:id/retry", h.RetryMailboxImport)
 				mailboxImports.POST("/:id/cancel", h.CancelMailboxImport)
@@ -783,6 +789,13 @@ func Run(
 				storeRoutes.POST("/domains/:id/renew", manage, billing, middleware.RequireFreshAuth(), h.RenewStoreDomain)
 				// Domains registered elsewhere, and DNS records on any store domain. Nothing here is charged.
 				storeRoutes.POST("/domains/connect", manage, h.ConnectStoreDomain)
+				storeRoutes.GET("/domains/lookup", manage, h.LookupStoreDomain)
+				storeRoutes.POST("/domains/:id/connection", manage, h.ChangeStoreDomainConnection)
+				// The workspace's Cloudflare accounts, where Warmbly writes a connected domain's records itself.
+				storeRoutes.GET("/cloudflare-accounts", manage, h.ListStoreCloudflareAccounts)
+				storeRoutes.POST("/cloudflare-accounts", manage, h.ConnectStoreCloudflareAccount)
+				storeRoutes.POST("/cloudflare-accounts/sign-in", manage, h.StartStoreCloudflareSignIn)
+				storeRoutes.DELETE("/cloudflare-accounts/:id", manage, h.DisconnectStoreCloudflareAccount)
 				storeRoutes.POST("/domains/:id/connection/check", manage, h.CheckStoreDomainConnection)
 				storeRoutes.POST("/domains/:id/connection/regenerate", manage, h.RegenerateStoreDomainConnection)
 				storeRoutes.DELETE("/domains/:id", manage, h.RemoveStoreDomain)
@@ -900,12 +913,9 @@ func Run(
 			mailboxVendors.Use(m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite))
 			{
 				mailboxVendors.GET("/catalog", h.ListMailboxVendorCatalog)
-				mailboxVendors.GET("", h.ListMailboxVendors)
 				mailboxVendors.POST("", h.CreateMailboxVendor)
 				mailboxVendors.PATCH("/:id", h.UpdateMailboxVendor)
 				mailboxVendors.DELETE("/:id", h.DeleteMailboxVendor)
-				mailboxVendors.GET("/:id/mailboxes", h.ListMailboxVendorMailboxes)
-				mailboxVendors.POST("/:id/import", h.ImportMailboxVendorMailboxes)
 				mailboxVendors.POST("/:id/reconnect", h.ReconnectMailboxVendorMailboxes)
 				mailboxVendors.GET("/:id/reconnect", h.MailboxVendorReconnectStatus)
 			}
@@ -1051,6 +1061,10 @@ func Run(
 				{
 					sequences.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetSequences)
 					sequences.POST("", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.CreateSequence)
+					// Static "reorder" sits beside the ":sid" param route; Gin routes
+					// the static segment first, so /:id/steps/reorder never collides
+					// with /:id/steps/:sid.
+					sequences.PATCH("/reorder", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.ReorderSteps)
 					sequences.PATCH("/:sid", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UpdateSequence)
 					sequences.DELETE("/:sid", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.DeleteSequence)
 				}
@@ -1583,6 +1597,12 @@ func Run(
 				ap.POST("/enrichments", operate, m.RequireAccess(models.PermManageContacts, models.APIPermBulkContacts), h.StartApolloEnrichment)
 				ap.GET("/enrichments/:runId", read, h.GetApolloEnrichment)
 
+				// CompanyEnrich research spends provider credits; contact enrichment
+				// additionally requires permission to edit the selected contact.
+				ce := integrations.Group("/companyenrich/:id")
+				ce.POST("/query", operate, h.CompanyEnrichQuery)
+				ce.POST("/enrich-contact", operate, m.RequireAccess(models.PermManageContacts, models.APIPermWriteContacts), h.EnrichCompanyEnrichContact)
+
 				// Clay (:id is the connection).
 				cl := integrations.Group("/clay/:id")
 				cl.GET("", read, h.GetClaySettings)
@@ -1666,10 +1686,12 @@ func Run(
 				oauthFlow.POST("/authorize", middleware.RequireFreshAuth(), h.OAuthAuthorize)
 				oauthFlow.GET("/authorized-apps", h.ListAuthorizedApps)
 				oauthFlow.DELETE("/authorized-apps/:id", h.RevokeAuthorizedApp)
+				oauthFlow.DELETE("/authorized-apps/:id/launch", h.RevokeAuthorizedAppLaunch)
 				// Every member's app authorizations, for the people who manage the workspace's credentials.
 				workspaceApps := m.RequireAnyAccess(models.APIPermAPIKeys, models.PermManageAPIKeys, models.PermManageSettings)
 				oauthFlow.GET("/workspace-authorizations", workspaceApps, h.ListWorkspaceAuthorizations)
 				oauthFlow.DELETE("/workspace-authorizations/:id/members/:userId", workspaceApps, h.RevokeWorkspaceAuthorization)
+				oauthFlow.DELETE("/workspace-authorizations/:id/members/:userId/launch", workspaceApps, h.RevokeWorkspaceAuthorizationLaunch)
 			}
 
 			// On-demand Google Sheets -> leads sync (org-scoped). A saved "sync
@@ -1855,6 +1877,7 @@ func Run(
 				// a capped workspace should be able to see that it is capped.
 				org.GET("/current/risk", m.RequireOrganization(), h.GetOrganizationRisk)
 				org.PATCH("/current", m.RequireOrganization(), m.RequirePermission(models.PermManageSettings), h.UpdateOrganization)
+				org.PATCH("/current/features", m.RequireOrganization(), m.RequirePermission(models.PermManageSettings), h.SetOrganizationFeature)
 				org.GET("/current/limits", m.RequireOrganization(), h.GetOrganizationLimits)
 
 				org.GET("/members", m.RequireOrganization(), h.GetMembers)
@@ -2191,6 +2214,11 @@ func Run(
 				subscriptions.POST("/change-plan", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), middleware.RequireFreshAuth(), h.ChangePlan)
 				subscriptions.GET("/preview-change", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.PreviewPlanChange)
 
+				// Premium pool: the paid warmup tier sized per workspace.
+				subscriptions.GET("/premium-pool", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.GetPremiumPool)
+				subscriptions.GET("/premium-pool/preview", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.PreviewPremiumPool)
+				subscriptions.PUT("/premium-pool", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), middleware.RequireFreshAuth(), h.SetPremiumPool)
+
 				// Promo code redemption history for the current org (better
 				// promo visibility on the billing page).
 				subscriptions.GET("/discounts", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.ListAppliedDiscounts)
@@ -2385,6 +2413,7 @@ func Run(
 
 		// Warmup Management
 		adminRoutes.GET("/warmup/pools", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminListWarmupPools)
+		adminRoutes.GET("/warmup/tiers", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminWarmupTiers)
 		adminRoutes.GET("/warmup/health", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminGetWarmupHealthSummary)
 		adminRoutes.GET("/warmup/pools/:type/participants", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminGetPoolParticipants)
 		adminRoutes.GET("/warmup/blocked", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminListBlockedAccounts)

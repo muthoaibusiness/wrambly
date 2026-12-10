@@ -245,6 +245,30 @@ func (h *Handler) UpdateOrganization(c *gin.Context) {
 	c.JSON(http.StatusOK, org)
 }
 
+// SetOrganizationFeature shows or hides one dashboard tab for the workspace.
+func (h *Handler) SetOrganizationFeature(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+
+	var req models.SetOrgFeatureRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+
+	org, xerr := h.OrganizationService.SetFeature(c.Request.Context(), *orgID, req.Key, *req.Enabled)
+	if xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+
+	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityOrganization, orgID, map[string]string{"feature": req.Key}, nil)
+	c.JSON(http.StatusOK, org)
+}
+
 // GetMembers returns all members of the current organization
 func (h *Handler) GetMembers(c *gin.Context) {
 	orgID := middleware.GetOrganizationID(c)

@@ -391,7 +391,7 @@ type ContactVerificationResponse struct {
 // VerificationOverview is what Settings shows about address verification.
 type VerificationOverview struct {
 	// Provider is who checks this workspace's addresses: "builtin" or
-	// "millionverifier" or "cleanmylist".
+	// "millionverifier", "cleanmylist" or "mailveri".
 	Provider string `json:"provider"`
 	// ConnectionID is the integration connection behind a paid provider.
 	ConnectionID *string `json:"connection_id,omitempty"`
@@ -894,7 +894,18 @@ const (
 	SearchContactsFilterTypeStartsWith SearchContactsFilterType = "starts_with"
 	SearchContactsFilterTypeEndsWith   SearchContactsFilterType = "ends_with"
 	SearchContactsFilterTypeContains   SearchContactsFilterType = "contains"
+	// The negations match a contact that lacks the field too.
+	SearchContactsFilterTypeNotEqual    SearchContactsFilterType = "not_equal"
+	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
+
+// OfferedFilterTypes are the custom-field filter types the dashboard may offer.
+// A type is listed one release after the release that evaluates it, so every
+// backend a rolling deploy or a one-release rollback leaves serving reads it.
+var OfferedFilterTypes = []SearchContactsFilterType{
+	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
+	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+}
 
 type SearchContactsFilter struct {
 	Name  string                   `json:"name"`
@@ -956,6 +967,10 @@ type BulkEditContactsData struct {
 	// handler for a filter-shaped selection, which can name far more contacts
 	// than are worth serializing back. Never part of the request body.
 	SkipRows bool `json:"-"`
+
+	// HoldOutListed records remove_campaigns for every listed contact, enrolled
+	// or not, so a linked segment does not enrol one later. Never part of the request body.
+	HoldOutListed bool `json:"-"`
 }
 
 // ContactLookupMatch says how a unibox sender resolved to a contact.

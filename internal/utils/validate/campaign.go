@@ -11,16 +11,23 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
+// Campaign name and description bounds, in bytes.
+const (
+	CampaignNameMin        = 3
+	CampaignNameMax        = 50
+	CampaignDescriptionMax = 300
+)
+
 func CampaignName(name string) *errx.Error {
 	l := len(name)
-	if l < 3 || l > 50 {
+	if l < CampaignNameMin || l > CampaignNameMax {
 		return errx.ErrCampaignName
 	}
 	return nil
 }
 
 func CampaignDescription(description string) *errx.Error {
-	if len(description) > 300 {
+	if len(description) > CampaignDescriptionMax {
 		return errx.ErrCampaignDescription
 	}
 	return nil
@@ -148,8 +155,8 @@ func CampaignESPMatchMode(s string) *errx.Error {
 }
 
 func CampaignMaxNewLeads(v int) *errx.Error {
-	if v < 0 || v > 1000 {
-		return errx.New(errx.BadRequest, "max new leads per day must be between 0 and 1000")
+	if v < 0 || v > config.CampaignMaxNewLeadsMax {
+		return errx.New(errx.BadRequest, fmt.Sprintf("max new leads per day must be between 0 and %d", config.CampaignMaxNewLeadsMax))
 	}
 	return nil
 }

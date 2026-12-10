@@ -37,6 +37,7 @@ import { emailsListQuery } from "./lib/api/hooks/app/emails/useEmails";
 import { sendingDomainsQuery } from "./lib/api/hooks/app/emails/useSendingDomains";
 import { signinMigrationQuery } from "./lib/api/hooks/app/emails/useMailboxGrants";
 import { featureStatusQuery } from "./lib/api/hooks/app/subscription/useFeatureStatus";
+import { premiumPoolQuery } from "./lib/api/hooks/app/subscription/usePremiumPool";
 import { balanceBurnQuery, balanceQuery } from "./lib/api/hooks/app/subscription/useBalance";
 import { orderQuery, storeDomainsQuery, storeOrdersQuery, storeStatusQuery } from "./lib/api/hooks/app/store/useStore";
 import { socialAccountsQuery, socialChannelsQuery, socialConversationsQuery, socialStatusQuery } from "./lib/api/hooks/app/social/useSocial";
@@ -47,6 +48,7 @@ import { contactsSearchQuery } from "./lib/api/hooks/app/contacts/useSearchConta
 import { customFieldKeysQuery } from "./lib/api/hooks/app/contacts/useCustomFieldKeys";
 import { readCachedView, viewPreferencesQuery } from "./lib/api/hooks/app/views/useViewPreferences";
 import { labelCountQuery, segmentFieldsQuery, segmentQuery, segmentsListQuery } from "./lib/api/hooks/app/segments";
+import { companyEnrichConnectionQuery } from "./lib/api/hooks/app/integrations/useCompanyEnrich";
 import { apolloOverviewQuery, apolloSourcesQuery } from "./lib/api/hooks/app/integrations/useApollo";
 import { claySettingsQuery } from "./lib/api/hooks/app/integrations/useClay";
 import { leadFinderConfigQuery, leadSearchesQuery } from "./lib/api/hooks/app/leads/useLeads";
@@ -373,6 +375,11 @@ export const automationLoader = pageLoader((qc, { params }) => [
     qc.prefetchQuery(integrationCatalogQuery),
 ]);
 
+export const companyEnrichLoader = pageLoader((qc, { params }) => [
+    !!params.id && qc.prefetchQuery(companyEnrichConnectionQuery(params.id)),
+    qc.prefetchQuery(integrationCatalogQuery),
+]);
+
 export const apolloLoader = pageLoader((qc, { params }) =>
     params.id ? [qc.prefetchQuery(apolloOverviewQuery(params.id)), qc.prefetchQuery(apolloSourcesQuery(params.id))] : [],
 );
@@ -484,6 +491,7 @@ export const billingLoader = pageLoader((qc, { params }) => {
         qc.prefetchQuery(usageOverviewQuery("month")),
         qc.prefetchQuery(appliedDiscountsQuery()),
         qc.prefetchQuery(planOffersQuery),
+        can("MANAGE_BILLING") && qc.prefetchQuery(premiumPoolQuery),
         can("MANAGE_API_KEYS") && qc.prefetchQuery(apiKeyUsageSummaryQuery),
     ];
 });

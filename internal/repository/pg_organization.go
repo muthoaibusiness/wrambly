@@ -25,6 +25,7 @@ type OrganizationRepository interface {
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, error)
 	Update(ctx context.Context, org *models.Organization) error
 	UpdateAvatar(ctx context.Context, orgID uuid.UUID, avatarURL *string) error
+	SetFeatureDisabled(ctx context.Context, orgID uuid.UUID, key string, disabled bool) error
 	Delete(ctx context.Context, id uuid.UUID) error
 
 	// User's organizations
@@ -177,7 +178,7 @@ func (r *organizationRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 		       deletion_scheduled_at, deletion_scheduled_for,
 		       presence_show_online, presence_show_activity,
 		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		       assistant_shared_history, timezone, category, disabled_features
 		FROM organizations WHERE id = $1
 	`
 	return r.scanOrganization(ctx, query, id)
@@ -190,7 +191,7 @@ func (r *organizationRepository) GetBySlug(ctx context.Context, slug string) (*m
 		       deletion_scheduled_at, deletion_scheduled_for,
 		       presence_show_online, presence_show_activity,
 		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		       assistant_shared_history, timezone, category, disabled_features
 		FROM organizations WHERE slug = $1
 	`
 	return r.scanOrganization(ctx, query, slug)
@@ -199,7 +200,7 @@ func (r *organizationRepository) GetBySlug(ctx context.Context, slug string) (*m
 func (r *organizationRepository) scanOrganization(ctx context.Context, query string, args ...interface{}) (*models.Organization, error) {
 	row := r.db.QueryRow(ctx, query, args...)
 	var org models.Organization
-	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category)
+	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category, &org.DisabledFeatures)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -223,6 +224,17 @@ func (r *organizationRepository) Update(ctx context.Context, org *models.Organiz
 		WHERE id = $1
 	`
 	_, err := r.db.Exec(ctx, query, org.ID, org.Name, org.Slug, org.PresenceShowOnline, org.PresenceShowActivity, time.Now(), org.ProductDescription, org.ICPNotes, org.VoiceProfile, org.InboxAgentEnabled, org.AssistantSharedHistory, org.Timezone)
+	return err
+}
+
+// SetFeatureDisabled hides or shows one tab in a single statement, so two admins
+// toggling different tabs never overwrite each other and a repeat is a no-op.
+func (r *organizationRepository) SetFeatureDisabled(ctx context.Context, orgID uuid.UUID, key string, disabled bool) error {
+	q := `UPDATE organizations SET disabled_features = array_remove(disabled_features, $2), updated_at = NOW() WHERE id = $1`
+	if disabled {
+		q = `UPDATE organizations SET disabled_features = array_append(array_remove(disabled_features, $2), $2), updated_at = NOW() WHERE id = $1`
+	}
+	_, err := r.db.Exec(ctx, q, orgID, key)
 	return err
 }
 
@@ -270,7 +282,7 @@ func (r *organizationRepository) GetUserOrganizations(ctx context.Context, userI
 				JOIN organization_roles r ON r.id = mr.role_id AND r.organization_id = om.organization_id
 				WHERE mr.organization_id = om.organization_id AND mr.user_id = om.user_id AND r.acts_in_scope), 0) & om.permissions::int,
 			o.id, o.name, o.slug, o.avatar_url, o.owner_user_id, o.created_at, o.updated_at,
-			o.deletion_scheduled_at, o.deletion_scheduled_for, o.category,
+			o.deletion_scheduled_at, o.deletion_scheduled_for, o.category, o.disabled_features,
 			ag.id, ag.name, COALESCE(ag.owner_user_id <> o.owner_user_id, false)
 		FROM organization_members om
 		JOIN organizations o ON o.id = om.organization_id
@@ -296,7 +308,7 @@ func (r *organizationRepository) GetUserOrganizations(ctx context.Context, userI
 			&m.ID, &m.OrganizationID, &m.UserID, &m.Role, &m.Permissions,
 			&m.InvitedBy, &m.InvitedAt, &m.AcceptedAt, &m.AccessScope, &m.ScopeActions,
 			&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt,
-			&org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.Category,
+			&org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.Category, &org.DisabledFeatures,
 			&agencyID, &agencyName, &canLeave,
 		)
 		if err != nil {
@@ -321,7 +333,7 @@ func (r *organizationRepository) GetUserDefaultOrganization(ctx context.Context,
 		       deletion_scheduled_at, deletion_scheduled_for,
 		       presence_show_online, presence_show_activity,
 		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		       assistant_shared_history, timezone, category, disabled_features
 		FROM organizations WHERE owner_user_id = $1
 		ORDER BY created_at ASC LIMIT 1
 	`

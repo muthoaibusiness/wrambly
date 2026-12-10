@@ -62,6 +62,7 @@ export const dashboardPages = {
     suppressions: () => import("./app/app/contacts/suppressions/page"),
     forms: () => import("./app/app/forms/page"),
     leads: () => import("./app/app/leads/page"),
+    control: () => import("./app/app/control/page"),
     form: () => import("./app/app/forms/[id]/page"),
     campaigns: () => import("./app/app/campaigns/page"),
     campaignLayout: () => import("./app/app/campaigns/[id]/layout"),
@@ -88,6 +89,7 @@ export const dashboardPages = {
     pipedrive: () => import("./app/app/integrations/pipedrive/page"),
     salesforce: () => import("./app/app/integrations/salesforce/[id]/page"),
     apollo: () => import("./app/app/integrations/apollo/[id]/page"),
+    companyenrich: () => import("./app/app/integrations/companyenrich/[id]/page"),
     clay: () => import("./app/app/integrations/clay/[id]/page"),
     automations: () => import("./app/app/automations/page"),
     automation: () => import("./app/app/automations/[id]/page"),
@@ -419,6 +421,7 @@ const integrationsSplat = createRoute({ getParentRoute: () => integrationsRoute,
 const hubspotRoute = dash(appRoute, "integrations/hubspot", dashboardPages.hubspot, "HubSpot");
 const pipedriveRoute = dash(appRoute, "integrations/pipedrive", dashboardPages.pipedrive, "Pipedrive");
 const salesforceRoute = dash(appRoute, "integrations/salesforce/$id", dashboardPages.salesforce, "Salesforce");
+const companyEnrichRoute = dash(appRoute, "integrations/companyenrich/$id", dashboardPages.companyenrich, "CompanyEnrich", loaders.companyEnrichLoader);
 const apolloRoute = dash(appRoute, "integrations/apollo/$id", dashboardPages.apollo, "Apollo", loaders.apolloLoader);
 const clayRoute = dash(appRoute, "integrations/clay/$id", dashboardPages.clay, "Clay", loaders.clayLoader);
 
@@ -426,6 +429,7 @@ const automationsRoute = dash(appRoute, "automations", dashboardPages.automation
 const automationRoute = dash(appRoute, "automations/$id", dashboardPages.automation, "Automation", loaders.automationLoader);
 const auditRoute = dash(appRoute, "audit", dashboardPages.audit, "Audit log", loaders.auditLoader);
 const leadsRoute = dash(appRoute, "leads", dashboardPages.leads, "Lead finder", loaders.leadsLoader);
+const controlRoute = dash(appRoute, "control", dashboardPages.control, "Control Warmbly");
 // Link buttons sent before the link page moved out of the dashboard.
 const appSlackLinkRoute = forward(appRoute, "slack/link", "/slack/link", true);
 // The breadcrumb above the link page points here.
@@ -553,11 +557,13 @@ const routeTree = rootRoute.addChildren([
         pipedriveRoute,
         salesforceRoute,
         apolloRoute,
+        companyEnrichRoute,
         clayRoute,
         automationsRoute,
         automationRoute,
         auditRoute,
         leadsRoute,
+        controlRoute,
         appSlackLinkRoute,
         slackRoute,
         settingsRoute.addChildren(settingsChildren),

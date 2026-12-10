@@ -27,6 +27,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/cliauth"
 	"github.com/warmbly/warmbly/internal/app/clientreport"
 	"github.com/warmbly/warmbly/internal/app/cloudlink"
+	"github.com/warmbly/warmbly/internal/app/companyenrich"
 	"github.com/warmbly/warmbly/internal/app/compose"
 	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/app/contact"
@@ -77,6 +78,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/planoffer"
 	"github.com/warmbly/warmbly/internal/app/poollink"
 	"github.com/warmbly/warmbly/internal/app/portalhandoff"
+	"github.com/warmbly/warmbly/internal/app/premiumpool"
 	"github.com/warmbly/warmbly/internal/app/ratelimit"
 	"github.com/warmbly/warmbly/internal/app/research"
 	"github.com/warmbly/warmbly/internal/app/salesforce"
@@ -193,7 +195,9 @@ type Handler struct {
 	// Subscription & billing
 	SubscriptionService subscription.SubscriptionService
 	StripeService       stripe.StripeService
-	DiscountService     discount.DiscountService
+	// PremiumPoolService sells and fills the Premium pool. Nil-safe.
+	PremiumPoolService *premiumpool.Service
+	DiscountService    discount.DiscountService
 	// PlanOfferService holds private plan offers. Nil-safe.
 	PlanOfferService planoffer.Service
 	// AgencyService runs agencies, their clients and the shared send pool. Nil-safe.
@@ -391,7 +395,8 @@ type Handler struct {
 	SalesforceService *salesforce.Service
 
 	// ApolloService imports Apollo lists and enriches contacts through Apollo.
-	ApolloService *apollo.Service
+	ApolloService        *apollo.Service
+	CompanyEnrichService *companyenrich.Service
 	// ClayService takes rows from Clay tables and sends events back to them.
 	ClayService *clay.Service
 	// LeadFinderService finds businesses on a map and turns them into contacts.

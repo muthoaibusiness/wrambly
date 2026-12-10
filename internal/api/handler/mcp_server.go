@@ -29,6 +29,20 @@ const (
 
 const mcpProtocolVersion = "2025-03-26"
 
+// mcpTitle is the name an MCP client shows for this server, read from the
+// protected-resource metadata before sign-in and from serverInfo after.
+const mcpTitle = "Warmbly"
+
+// mcpServerInfo answers initialize. name stays the stable identifier; title,
+// icons and websiteUrl are what a client shows its user.
+var mcpServerInfo = gin.H{
+	"name":       "warmbly",
+	"title":      mcpTitle,
+	"version":    "1.0",
+	"websiteUrl": "https://warmbly.com",
+	"icons":      []gin.H{{"src": "https://warmbly.com/web-app-manifest-512x512.png", "mimeType": "image/png", "sizes": []string{"512x512"}}},
+}
+
 type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -79,6 +93,7 @@ func (h *Handler) MCPEndpoint(c *gin.Context) {
 		inv.UserID = uid
 	}
 	bindOAuthMember(c, &inv)
+	bindCallerKey(c, &inv)
 	bindAgencyKey(c, &inv)
 	switch req.Method {
 	case "tools/list":
@@ -97,7 +112,7 @@ func mcpCommon(c *gin.Context, req jsonRPCRequest, instructions string) {
 		c.JSON(http.StatusOK, rpcResult(req.ID, gin.H{
 			"protocolVersion": mcpProtocolVersion,
 			"capabilities":    gin.H{"tools": gin.H{}},
-			"serverInfo":      gin.H{"name": "warmbly", "version": "1.0"},
+			"serverInfo":      mcpServerInfo,
 			"instructions":    aitools.ProductPrimer + instructions,
 		}))
 	case "ping":
@@ -131,7 +146,7 @@ func mcpCallParams(c *gin.Context, req jsonRPCRequest) (mcpCallRequest, bool) {
 
 const mcpInstructions = `
 
-Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Nothing here sends mail: draft with draft_reply and send from Warmbly.`
+Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Nothing here sends mail: draft_reply saves a reply draft that a person approves and sends from the Unibox. load_skill with no name lists the workspace's playbooks. get_instance_info says whether this is a self-hosted server and which version it runs.`
 
 // mcpListAll reports whether the client asked for every tool rather than the core set.
 func mcpListAll(c *gin.Context) bool {

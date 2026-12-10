@@ -22,10 +22,11 @@ type LimitGroup struct {
 	Entries []LimitEntry `json:"entries"`
 }
 
-// Limits is the effective-limits document. Every value is a compiled constant
-// from internal/config/constants.go, so this page is read-only by construction:
-// per-organization variance goes through the admin override flow instead.
-func Limits() []LimitGroup {
+// Limits is the effective-limits document. Every value but newCampaignsPerDay
+// (the instance setting, resolved by the caller) is a compiled constant, so this
+// page is read-only by construction: per-organization variance goes through the
+// admin override flow instead.
+func Limits(newCampaignsPerDay int) []LimitGroup {
 	return []LimitGroup{
 		{
 			Title: "Sending",
@@ -38,7 +39,7 @@ func Limits() []LimitGroup {
 				{"Campaign ramp increment", n(config.CampaignRampIncrementDefault), "emails/day", "Added each day, applied only as a lower bound against the mailbox cap."},
 				{"Campaign ramp ceiling", n(config.CampaignRampCeilingDefault), "emails/day", "Where the ramp stops lifting."},
 				{"Sender weight ceiling", n(config.CampaignSenderWeightMax), "weight", "The largest share one mailbox can take in a rotation."},
-				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts", "The most contacts one campaign can pull in per run."},
+				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts/day", "The highest Max new leads per day a campaign accepts."},
 			},
 		},
 		{
@@ -62,7 +63,7 @@ func Limits() []LimitGroup {
 			Title: "Organization hard caps",
 			Entries: []LimitEntry{
 				{"Campaigns created", n(config.HardCapCampaignsTotal), "per organization", "Total campaigns ever created."},
-				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time."},
+				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time. An organization override replaces it."},
 				{"Team members", n(config.HardCapTeamMembers), "seats", "Members in one organization."},
 				{"Contacts", n(config.HardCapContacts), "per organization", "Stored contacts."},
 				{"Campaign sends", n(config.HardCapDailyCampaignSends), "emails/day", "Across every mailbox in one organization."},
@@ -71,7 +72,7 @@ func Limits() []LimitGroup {
 		{
 			Title: "Daily creation throttles",
 			Entries: []LimitEntry{
-				{"New campaigns", n(config.DailyThrottleNewCampaigns), "per organization/day", "Resets at UTC midnight. Not raisable per organization."},
+				{"New campaigns", n(newCampaignsPerDay), "per organization/day", "Resets at UTC midnight. Duplicates and copies count. Editable on Instance settings for the whole instance, not raisable per organization."},
 				{"New workspaces", n(config.DailyThrottleNewOrgs), "per owner/day", "Resets at UTC midnight."},
 			},
 		},

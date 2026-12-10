@@ -19,6 +19,7 @@ export default interface Campaign {
 
     stop_on_reply: boolean;
     stop_on_meeting: boolean;
+    stop_on_company_reply: boolean;
     open_tracking: boolean;
     link_tracking: boolean;
     text_only: boolean;
@@ -95,6 +96,8 @@ export default interface Campaign {
     social_account_ids?: string[];
     // Leads with no handle on a channel the campaign's social steps use, who skip or leave at those steps.
     social_missing_handle_count?: number;
+    /** Set on a single-campaign read: true once a step has been sent, when steps can no longer be reordered. */
+    step_order_locked?: boolean;
 
     // Keep running for new leads: out of leads, the campaign waits (idle_since
     // set) instead of finishing. Linking a segment turns it on.
