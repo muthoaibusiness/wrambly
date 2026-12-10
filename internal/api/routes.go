@@ -1877,6 +1877,7 @@ func Run(
 				// a capped workspace should be able to see that it is capped.
 				org.GET("/current/risk", m.RequireOrganization(), h.GetOrganizationRisk)
 				org.PATCH("/current", m.RequireOrganization(), m.RequirePermission(models.PermManageSettings), h.UpdateOrganization)
+				org.PATCH("/current/features", m.RequireOrganization(), m.RequirePermission(models.PermManageSettings), h.SetOrganizationFeature)
 				org.GET("/current/limits", m.RequireOrganization(), h.GetOrganizationLimits)
 
 				org.GET("/members", m.RequireOrganization(), h.GetMembers)

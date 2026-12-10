@@ -74,6 +74,7 @@ type OrganizationService interface {
 	Get(ctx context.Context, orgID uuid.UUID) (*models.Organization, *errx.Error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, *errx.Error)
 	Update(ctx context.Context, orgID uuid.UUID, req *models.UpdateOrganizationRequest) (*models.Organization, *errx.Error)
+	SetFeature(ctx context.Context, orgID uuid.UUID, key string, enabled bool) (*models.Organization, *errx.Error)
 	Delete(ctx context.Context, orgID uuid.UUID) *errx.Error
 
 	// User's organizations
@@ -2253,4 +2254,15 @@ func managedPlanOf(sub *models.Subscription) *models.ManagedPlan {
 		PlanID:    sub.EffectivePlanID(),
 	}
 	return out
+}
+
+// SetFeature shows or hides one dashboard tab for the workspace.
+func (s *organizationService) SetFeature(ctx context.Context, orgID uuid.UUID, key string, enabled bool) (*models.Organization, *errx.Error) {
+	if !models.IsOrgFeatureKey(key) {
+		return nil, errx.New(errx.BadRequest, "unknown feature")
+	}
+	if err := s.orgRepo.SetFeatureDisabled(ctx, orgID, key, !enabled); err != nil {
+		return nil, errx.New(errx.Internal, "failed to update feature")
+	}
+	return s.Get(ctx, orgID)
 }

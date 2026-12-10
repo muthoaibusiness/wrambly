@@ -19,6 +19,7 @@ interface RawMembership {
         avatar?: string;
         avatar_url?: string | null;
         plan?: string;
+        disabled_features?: string[];
         created_at: Date;
     };
 }
@@ -44,6 +45,7 @@ export default async function getOrganizations(): Promise<Organization[]> {
             avatar: r.organization!.avatar,
             avatar_url: r.organization!.avatar_url ?? null,
             plan: r.organization!.plan,
+            disabled_features: r.organization!.disabled_features ?? [],
             role: r.role,
             permissions: r.permissions,
             access_scope: r.access_scope ?? "workspace",

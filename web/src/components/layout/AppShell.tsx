@@ -16,7 +16,8 @@
 // frame around a clean work surface.
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Outlet, useLocation } from "@tanstack/react-router";
+import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
+import { featureForPath, useDisabledFeatures } from "@/lib/orgFeatures";
 import SubscriptionGate from "./SubscriptionGate";
 import { SkyChrome } from "./SkyChrome";
 import { AppHeader } from "./AppHeader";
@@ -60,6 +61,7 @@ export function AppShell() {
     // The same members see the dashboard in that brand's colour, font and corners.
     useBrandTheme(clientBrand);
     const { pathname } = useLocation();
+    const hiddenTab = useDisabledFeatures().has(featureForPath(pathname) ?? "");
     // Close the drawer whenever the route changes (tapping a nav link).
     useEffect(() => setNavOpen(false), [pathname]);
     useEffect(() => rememberView("workspace"), []);
@@ -110,7 +112,7 @@ export function AppShell() {
                                         boundary (SubscriptionGate). */}
                                     <Suspense fallback={<RouteFallback />}>
                                         <SubscriptionGate>
-                                            <Outlet />
+                                            {hiddenTab ? <Navigate to="/app/control" replace /> : <Outlet />}
                                         </SubscriptionGate>
                                     </Suspense>
                                 </RouteBoundary>

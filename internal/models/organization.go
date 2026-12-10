@@ -56,6 +56,10 @@ type Organization struct {
 	// history); admin-controlled (manage_settings).
 	AssistantSharedHistory bool `json:"assistant_shared_history"`
 
+	// DisabledFeatures are the dashboard tabs this workspace has hidden. Empty
+	// means every tab shows. The API and data are not affected.
+	DisabledFeatures []string `json:"disabled_features"`
+
 	// Timezone is the workspace's IANA zone: the default a new campaign's
 	// schedule is created in, and the clock a mailbox with no timezone of its
 	// own keeps its warmup hours and working hours in. Empty means not set.
