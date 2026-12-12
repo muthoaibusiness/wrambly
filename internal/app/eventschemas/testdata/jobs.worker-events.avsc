@@ -344,6 +344,42 @@
             },
             {
               "default": "",
+              "name": "original_message_id",
+              "type": "string"
+            },
+            {
+              "default": "",
+              "name": "failed_recipient",
+              "type": "string"
+            },
+            {
+              "default": "",
+              "name": "reason",
+              "type": "string"
+            },
+            {
+              "default": "",
+              "name": "notice_id",
+              "type": "string"
+            }
+          ],
+          "name": "warmbly.events.JobEventInboundDeferral",
+          "type": "record"
+        },
+        {
+          "fields": [
+            {
+              "default": "",
+              "name": "user_id",
+              "type": "string"
+            },
+            {
+              "default": "",
+              "name": "email_id",
+              "type": "string"
+            },
+            {
+              "default": "",
               "name": "mailbox",
               "type": "string"
             },
