@@ -46,11 +46,15 @@ type NATSBus struct {
 	replicas   int
 	discardNew bool
 
-	mu          sync.Mutex
-	subscribers []jetstream.ConsumeContext
-	streamMu    sync.Mutex
-	streamReady bool
-	closed      bool
+	mu           sync.Mutex
+	subscribers  []jetstream.ConsumeContext
+	streamMu     sync.Mutex
+	dlqMu        sync.Mutex
+	dlqRegMu     sync.Mutex
+	dlqReg       map[string]struct{}
+	dlqWatchOnce sync.Once
+	streamReady  bool
+	closed       bool
 }
 
 // NATSConfig builds a NATSBus.
@@ -321,21 +325,40 @@ func (b *NATSBus) SubscribeKeyed(ctx context.Context, topics []string, group str
 		AckPolicy:      jetstream.AckExplicitPolicy,
 		DeliverPolicy:  jetstream.DeliverAllPolicy,
 		FilterSubjects: subjects,
-		MaxDeliver:     10,
+		MaxDeliver:     natsMaxDeliver,
 		AckWait:        ackWait,
 	})
 	if err != nil {
 		return fmt.Errorf("eventbus nats: create consumer: %w", err)
 	}
 
+	dead, deadOn := deadLetterPolicy(ctx)
+	durable := b.durable(group, topics)
+	if deadOn {
+		b.registerDeadLetterConsumer(ctx, durable, subjects, dead)
+	}
+
 	deliver := func(m jetstream.Msg) {
+		if deadOn && b.parkExhausted(ctx, m, durable, dead) {
+			return
+		}
 		// A message already being handled finishes after a shutdown signal; only reading the next one stops.
 		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 		defer cancel()
 		if err := invokeHandler(hctx, handler, b.envelope(m)); err != nil {
 			log.Error().Err(err).Str("subject", m.Subject()).Msg("eventbus nats handler error")
 			// Nak with a short delay so transient errors don't hot-loop.
-			if nakErr := m.NakWithDelay(time.Second); nakErr != nil {
+			delay := time.Second
+			if deadOn {
+				if b.failDelivery(ctx, m, durable, dead, err) {
+					return
+				}
+				if meta, mErr := m.Metadata(); mErr == nil {
+					delay = retryDelay(meta.NumDelivered)
+				}
+				dlqRetried.Add(1)
+			}
+			if nakErr := m.NakWithDelay(delay); nakErr != nil {
 				log.Warn().Err(nakErr).Msg("eventbus nats nak failed")
 			}
 			return

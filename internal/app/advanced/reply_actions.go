@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -113,12 +114,12 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 	// Load the contact once for templating / activity records.
 	contact, xerr := s.contactRepo.GetByID(ctx, contactID)
 	if xerr != nil || contact == nil {
-		log.Warn().Str("campaign_id", campaignID.String()).Str("contact_id", contactID.String()).Str("event", eventKind).Msg("instant actions: contact load failed")
+		instantFireLost(campaignID, contactID, eventKind, "contact_load", xerr)
 		return
 	}
 	campaign, cmErr := s.campaignRepo.GetByID(ctx, campaignID)
 	if cmErr != nil || campaign == nil {
-		log.Warn().Str("campaign_id", campaignID.String()).Str("event", eventKind).Msg("instant actions: campaign load failed")
+		instantFireLost(campaignID, contactID, eventKind, "campaign_load", cmErr)
 		return
 	}
 
@@ -137,7 +138,7 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 		var cfg models.ActionConfig
 		if len(node.Action) > 0 {
 			if uerr := json.Unmarshal(node.Action, &cfg); uerr != nil {
-				log.Warn().Err(uerr).Str("campaign_id", campaignID.String()).Str("step_id", node.ID.String()).Str("event", eventKind).Msg("instant actions: bad action json")
+				instantFireLost(campaignID, contactID, eventKind, "action_config", uerr)
 				return
 			}
 		}
@@ -419,12 +420,22 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 }
 
 func (s *service) logActionErr(campaign *models.Campaign, contact *models.Contact, action, eventKind string, err error) {
-	log.Warn().
-		Str("campaign_id", campaign.ID.String()).
-		Str("contact_id", contact.ID.String()).
-		Str("action", action).
-		Str("trigger", eventKind).
-		Msg(fmt.Sprintf("instant action failed: %v", err))
+	instantFireLost(campaign.ID, contact.ID, eventKind, action, err)
+}
+
+// instantFireLost reports a fire that was claimed and then did not complete. The claim
+// is deliberately never released (an action may already have run, and running it twice
+// is the worse failure), so the contact is not retried: this is where an operator sees
+// it. Ids only, no contact data.
+func instantFireLost(campaignID, contactID uuid.UUID, eventKind, stage string, err error) {
+	ev := log.Error().Str("campaign_id", campaignID.String()).Str("contact_id", contactID.String()).Str("trigger", eventKind).Str("stage", stage)
+	if err != nil {
+		ev = ev.Err(err)
+	}
+	ev.Msg("instant actions: claimed fire did not complete and will not be retried")
+	errs.CaptureMessage("instant actions: claimed fire did not complete",
+		errs.Tag("trigger", eventKind), errs.Tag("stage", stage),
+		errs.Extra("campaign_id", campaignID.String()), errs.Extra("contact_id", contactID.String()))
 }
 
 func contactDisplayName(contact *models.Contact) string {

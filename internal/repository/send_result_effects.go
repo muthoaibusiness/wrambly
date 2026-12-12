@@ -45,6 +45,13 @@ type SendResultEffectOutbox interface {
 
 type sendResultEffectIDKey struct{}
 
+// WithEffectEventID makes the webhook event, its deliveries and its notifications
+// derive their ids from id, so emitting the same effect twice (a redelivered or
+// replayed tracking event) enqueues one delivery per endpoint and one notification.
+func WithEffectEventID(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, sendResultEffectIDKey{}, id)
+}
+
 func SendResultEffectEventID(ctx context.Context) uuid.UUID {
 	id, _ := ctx.Value(sendResultEffectIDKey{}).(uuid.UUID)
 	return id

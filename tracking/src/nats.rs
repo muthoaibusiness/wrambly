@@ -94,7 +94,11 @@ impl NatsProducer {
 
         // Await the stream ack so a missing stream / no-responders surfaces as an
         // error rather than a silent drop.
-        let err: Option<String> = match self.js.publish(self.subject.clone(), payload.into()).await
+        // The broker collapses a second publish of the same id inside its duplicate window.
+        let err: Option<String> = match self
+            .js
+            .publish_with_headers(self.subject.clone(), msg_id_headers(&event), payload.into())
+            .await
         {
             Ok(ack) => ack.await.err().map(|e| e.to_string()),
             Err(e) => Some(e.to_string()),
@@ -117,6 +121,13 @@ impl NatsProducer {
     }
 }
 
+// msg_id_headers makes every publish of one event carry the same broker message id.
+fn msg_id_headers(event: &TrackingEvent) -> async_nats::HeaderMap {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Nats-Msg-Id", event.event_id.as_str());
+    headers
+}
+
 // redact_url drops any userinfo so credentials never reach the logs.
 fn redact_url(raw: &str) -> String {
     match (raw.find("://"), raw.rfind('@')) {
@@ -129,7 +140,36 @@ fn redact_url(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_url;
+    use super::{msg_id_headers, redact_url, NatsProducer};
+    use crate::events::{new_event_id, TrackingEvent};
+    use async_nats::jetstream;
+
+    /// A retry publishes the same event value, so it carries the same message id; another event never does.
+    #[test]
+    fn the_broker_message_id_is_the_event_id() {
+        let mk = |event_id: String| TrackingEvent {
+            event_id,
+            event_type: "EMAIL_OPENED".to_string(),
+            task_id: "11111111-2222-3333-4444-555555555555".to_string(),
+            original_url: None,
+            link_id: None,
+            timestamp: "2026-09-12T07:00:00Z".to_string(),
+            user_agent: None,
+            ip_hash: None,
+            client_ip: None,
+            scanner: None,
+            scanner_probable: false,
+        };
+        let a = mk(new_event_id());
+        let id = |e: &TrackingEvent| {
+            msg_id_headers(e)
+                .get("Nats-Msg-Id")
+                .map(|v| v.as_str().to_string())
+        };
+        assert_eq!(id(&a), Some(a.event_id.clone()));
+        assert_eq!(id(&a), id(&a), "a retry of one event reuses its id");
+        assert_ne!(id(&a), id(&mk(new_event_id())));
+    }
 
     #[test]
     fn redacts_userinfo_only() {
@@ -139,5 +179,58 @@ mod tests {
             "tls://***@nats.example.com:4222"
         );
         assert_eq!(redact_url("nats://u:p@h:4222"), "nats://***@h:4222");
+    }
+
+    fn sample(event_id: String) -> TrackingEvent {
+        TrackingEvent {
+            event_id,
+            event_type: "EMAIL_OPENED".to_string(),
+            task_id: "11111111-2222-3333-4444-555555555555".to_string(),
+            original_url: None,
+            link_id: None,
+            timestamp: "2026-09-12T07:00:00Z".to_string(),
+            user_agent: None,
+            ip_hash: None,
+            client_ip: None,
+            scanner: None,
+            scanner_probable: false,
+        }
+    }
+
+    /// Needs a disposable JetStream server: P61_DISPOSABLE_NATS=nats://127.0.0.1:<port>
+    /// (never 4222), run with `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn a_retried_publish_is_stored_once_on_a_real_broker() {
+        let url = std::env::var("P61_DISPOSABLE_NATS").expect("P61_DISPOSABLE_NATS");
+        assert!(
+            url.contains("127.0.0.1") && !url.contains(":4222"),
+            "not a disposable loopback broker"
+        );
+        let client = async_nats::connect(&url).await.expect("connect");
+        let js = jetstream::new(client);
+        let name = format!("P61_{}", new_event_id().replace('-', ""));
+        let subject = format!("p61.{}.tracking-events", name);
+        js.create_stream(jetstream::stream::Config {
+            name: name.clone(),
+            subjects: vec![subject.clone()],
+            ..Default::default()
+        })
+        .await
+        .expect("create stream");
+
+        let producer = NatsProducer {
+            js: js.clone(),
+            subject,
+        };
+        let first = sample(new_event_id());
+        producer.publish(first.clone()).await;
+        producer.publish(first.clone()).await; // a retry of the same event
+        producer.publish(sample(new_event_id())).await; // another event
+
+        let mut stream = js.get_stream(&name).await.expect("stream");
+        let stored = stream.info().await.expect("info").state.messages;
+        assert_eq!(stored, 2, "one retried event and one other event");
+        js.delete_stream(&name).await.expect("cleanup");
     }
 }

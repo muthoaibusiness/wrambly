@@ -718,6 +718,9 @@ type IngestDeliverabilityEventRequest struct {
 	// AddressKept is set by ingestion when a bounce did not blame the address,
 	// so the lead stays in its campaign. Never read from a request body.
 	AddressKept bool `json:"-"`
+	// SuppressionBlocked is set by inbound attribution when the address a report names is not one the send went to, so
+	// the event is recorded but suppresses nobody. Never read from a request body.
+	SuppressionBlocked bool `json:"-"`
 }
 
 type SuppressedRecipient struct {

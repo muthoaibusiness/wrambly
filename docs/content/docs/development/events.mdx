@@ -116,11 +116,24 @@ Produced by the Rust tracking service when a pixel loads or a tracked link is cl
   "ip_hash": "sha256...",
   "client_ip": "203.0.113.0",
   "scanner": "proofpoint",
-  "scanner_probable": true
+  "scanner_probable": true,
+  "event_id": "uuid"
 }
 ```
 
 `event_type` is `EMAIL_OPENED` or `EMAIL_CLICKED`; `original_url` and `link_id` (the click ticket, which names the link's stored destination and anchor text) are set only for clicks; IPs are stored as hashes, never raw, and `client_ip` carries only the source network. `scanner` names the mail-filtering network the edge recognised, and `scanner_probable` says that network can also carry a person, which is what browser isolation makes true of the mail-security vendors. Both are absent from events written before those fields existed, and an absent `scanner_probable` reads as `false`, the conservative side. The struct is `events.TrackingEvent` in `internal/events/schemas.go`, mirrored in `tracking/src/events.rs`.
+
+`event_id` is a UUID the edge mints once per accepted request, before its first publish, and sends unchanged through every retry (it is also the NATS `Nats-Msg-Id`). It is nullable in the Avro schema with a `null` default and absent from events written before it existed, so either side of an upgrade or rollback decodes the other's events. The consumer turns it into an event key, `ev:<uuid>`, or, for an event without a valid one, `lg:<sha256>` of the event's own fields. The open and click logs keep one row per `(task_id, event_key)` (`email_opens.event_key`, `email_link_clicks.event_key`, nullable, with a partial unique index), so a redelivered, retried or [replayed](/development/dead-letter-queue/) event logs once. Two real opens carry two ids and are two rows. The same key fixes the `X-Warmbly-Event-Id` of the `campaign.email_opened` or `campaign.email_clicked` webhook the engagement produces (a click is identified by its logged row), so a repeat enqueues the same delivery per endpoint.
+
+The contract the edge and the consumer keep:
+
+- A publish of one event always carries that event's `event_id`, so a retry of the publish is the same event. The edge sends it as `Nats-Msg-Id` too, and the broker drops a second publish of it inside the stream's duplicate window (two minutes unless the stream sets another).
+- Past that window, or when the broker is not what retried, the consumer's key does the same job: the unique `(task_id, event_key)` rows make the repeat a no-op. If that index is missing or invalid, logging carries on without the guarantee instead of failing.
+- Two requests are two events and carry two ids, so two real opens are two rows.
+- An event with no valid `event_id` is keyed on a hash of its type, task, link, URL, timestamp, source hash and user agent. That derivation never changes, because the key outlives the release that wrote it. Two such events that agree on every one of those, to the microsecond, are one event.
+- The open and click logs are kept at least 8 days, longer than the 7 days the bus keeps a message, so a replay never meets a row already pruned.
+- Integration actions and connected CRMs see each event id once. The first dispatch claims the id in Redis for 30 days, and a repeat skips them while still enqueueing the same webhook deliveries. With no Redis, or after the claim is lost (an eviction, a restart without persistence, a failover), a repeat reaches them again. The claim is written before the actions run, so if the process stops between the two, a redelivery skips them until the claim expires.
+- An import into another instance leaves `event_key` empty on the rows it brings, since the key names an event on the instance that wrote it.
 
 The consumer classifies each event before it counts. An open is automated when the user agent is a mail privacy proxy or missing, or when it arrives within `tracking.machine_window_open_seconds` of the step's dispatch; it is recorded with `opened_machine` and upgraded by a later human open. A click is automated for a missing user agent, for arriving inside `tracking.machine_window_click_seconds` of the same dispatch (`30` by default, set independently of the open window and accepting the same 1 to 900 seconds; it ships shorter because a misjudged click costs an automation rather than a metric), or when the same source clicked another link of the same email within `TrackingClickBurstSeconds`; every click is logged per link in `email_link_clicks` with its reason, and only a human click stamps `clicked_at`, fires instant actions, or emits a webhook. A burst is only recognisable from its second click, so a human click's stamp and log row are written at once but its effects (evidence, instant actions, webhook, realtime event) run after the burst window plus a second, on the classification the click has by then; a burst recognised meanwhile relabels the earlier click and withdraws the stamp when no human click remains. A consumer restart inside the window loses only those deferred effects, and routing still follows the clicked branch at the next step boundary.
 

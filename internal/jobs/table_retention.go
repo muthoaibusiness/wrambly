@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/jobrun"
 )
 
@@ -52,6 +53,9 @@ func (j *TableRetentionJob) Run(ctx context.Context) error {
 	windows := instancesettings.DefaultRetention()
 	if j.retention != nil {
 		windows = j.retention.RetentionWindows(ctx)
+	}
+	if d := windows.WebhookDeliveryDays; d > 0 {
+		windows.WebhookDeliveryDays = max(d, config.WebhookDeliveryRetentionFloorDays)
 	}
 	now := time.Now()
 	steps := []struct {

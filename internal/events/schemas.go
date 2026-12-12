@@ -76,4 +76,9 @@ type TrackingEvent struct {
 	// a source that only ever filters mail, and for every event written before
 	// the field existed, which is the conservative reading either way.
 	ScannerProbable bool `json:"scanner_probable" avro:"scanner_probable"`
+	// EventID is one request's identity, minted by the edge before its first
+	// publish and unchanged through every retry, redelivery and replay. The
+	// consumer keys its writes on it. Nullable and absent from events written
+	// before the field existed; the consumer then derives a key from the payload.
+	EventID *string `json:"event_id" avro:"event_id"`
 }

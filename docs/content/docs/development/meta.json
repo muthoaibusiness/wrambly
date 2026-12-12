@@ -25,6 +25,7 @@
     "mailbox-push",
     "slack-app",
     "instance-health",
+    "dead-letter-queue",
     "operator-notifications",
     "updates",
     "troubleshooting",

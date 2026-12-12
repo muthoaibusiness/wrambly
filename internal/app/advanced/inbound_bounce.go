@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
@@ -48,6 +49,9 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 	if task.EmailAccountID != emailAccountID {
 		return nil
 	}
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "bounce", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
+	}
 
 	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
 	if aerr != nil && aerr.Code != errx.NotFound {
@@ -78,6 +82,10 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 		// ingesting it half-attributed.
 		return errx.New(errx.Internal, "resolve campaign task for bounce: "+cerr.Error())
 	}
+	// A report is unauthenticated mail, so the address it names is never a
+	// suppression target on its own: only the contact this send went to, or a
+	// recorded copy recipient of it, can be suppressed.
+	req.SuppressionBlocked = true
 	if ct != nil {
 		req.CampaignID = ct.CampaignID
 		req.ContactID = ct.ContactID
@@ -88,17 +96,14 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 				// Technical read failure; the contact may well exist.
 				return conErr
 			case conErr == nil && contact != nil:
-				switch {
-				case req.RecipientEmail == "":
-					req.RecipientEmail = contact.Email
-				case ct.CampaignID != nil && !strings.EqualFold(mailhdr.Bare(req.RecipientEmail), strings.TrimSpace(contact.Email)):
-					if owner, isCopy := s.copyBounceOwner(ctx, *ct.CampaignID, *ct.ContactID, req.RecipientEmail); isCopy {
-						// A copy bounced, not the lead: the lead keeps its
-						// sequence, and the copy's own NDR is its own event.
-						req.ContactID = owner
-						req.IdempotencyKey += ":" + strings.ToLower(mailhdr.Bare(req.RecipientEmail))
+				target := resolveBounceTarget(req.RecipientEmail, contact.Email, *ct.ContactID, func(address string) (*uuid.UUID, bool) {
+					if ct.CampaignID == nil {
+						return ct.ContactID, false
 					}
-				}
+					return s.copyBounceOwner(ctx, *ct.CampaignID, *ct.ContactID, address)
+				})
+				req.RecipientEmail, req.ContactID, req.SuppressionBlocked = target.email, target.contactID, target.blocked
+				req.IdempotencyKey += target.keySuffix
 			}
 		}
 	}
@@ -140,6 +145,9 @@ func (s *service) RecordInboundComplaint(ctx context.Context, emailAccountID uui
 		// The report should reach the mailbox that sent it; do not attribute a
 		// complaint across accounts.
 		return nil
+	}
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "complaint", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
 	}
 
 	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
@@ -223,4 +231,46 @@ func (s *service) copyBounceOwner(ctx context.Context, campaignID, leadID uuid.U
 		}
 	}
 	return &leadID, false
+}
+
+// bounceTarget is whose address a bounce is recorded against.
+type bounceTarget struct {
+	email     string
+	contactID *uuid.UUID
+	keySuffix string
+	// blocked records the event without suppressing anybody.
+	blocked bool
+}
+
+// resolveBounceTarget decides which address a bounce may act on. The report's failed recipient is only believed when it
+// is the contact the send went to or a recorded copy recipient of it; any other address, a forwarding hop or a forgery,
+// is recorded against the contact without suppressing anyone.
+func resolveBounceTarget(reported, contactEmail string, lead uuid.UUID, copyOwner func(address string) (*uuid.UUID, bool)) bounceTarget {
+	contactEmail = strings.TrimSpace(contactEmail)
+	if contactEmail == "" {
+		return bounceTarget{email: strings.TrimSpace(reported), blocked: true}
+	}
+	bare := mailhdr.Bare(reported)
+	if bare == "" || strings.EqualFold(bare, contactEmail) {
+		return bounceTarget{email: contactEmail, contactID: &lead}
+	}
+	if owner, isCopy := copyOwner(reported); isCopy {
+		// A copy bounced, not the lead: the lead keeps its sequence, and the copy's own NDR is its own event.
+		return bounceTarget{email: reported, contactID: owner, keySuffix: ":" + strings.ToLower(bare)}
+	}
+	return bounceTarget{email: contactEmail, contactID: &lead, blocked: true}
+}
+
+// messageIDAmbiguous refuses attribution by a Message-ID that tasks of more than one mailbox carry. A lookup failure
+// is returned so the report is redelivered rather than attributed on a guess.
+func (s *service) messageIDAmbiguous(ctx context.Context, kind string, accountID uuid.UUID, messageID string) (bool, *errx.Error) {
+	spans, err := s.taskRepo.MessageIDSpansAccounts(ctx, messageID)
+	if err != nil {
+		return false, errx.New(errx.Internal, "check message id uniqueness: "+err.Error())
+	}
+	if spans {
+		log.Warn().Str("report", kind).Str("email_account_id", accountID.String()).Str("message_id", messageID).
+			Msg("report names a Message-ID carried by more than one mailbox; not attributed")
+	}
+	return spans, nil
 }

@@ -2255,6 +2255,10 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 			req.Metadata["bounce_cause_source"] = source
 		}
 	}
+	if req.SuppressionBlocked {
+		// The report names an address this send did not go to: it can say the lead's mail failed, never that an address is dead.
+		namesAddress = false
+	}
 	req.AddressKept = addressFine
 
 	if err := s.repo.CreateDeliverabilityEvent(ctx, &models.DeliverabilityEvent{
@@ -2337,7 +2341,7 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 				// the address; a full mailbox or a policy block is not.
 				if s.evidence != nil {
 					kind := "bounced_other"
-					if emailverify.NamesRecipient(req.Reason) {
+					if emailverify.NamesRecipient(req.Reason) && !req.SuppressionBlocked {
 						kind = "bounced_recipient"
 					}
 					// Both halves of the step come from the resolved task, so the

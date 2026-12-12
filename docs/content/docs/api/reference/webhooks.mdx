@@ -340,7 +340,7 @@ Every callback is an HTTP `POST` with a `Content-Type: application/json` body in
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | UUID | Unique event id. Stable across retries of the same event. Matches `X-Warmbly-Event-Id`. |
+| `id` | UUID | Unique event id. Stable across retries of the same event, and for `campaign.email_opened` and `campaign.email_clicked` across every reprocessing of the same open or click. Matches `X-Warmbly-Event-Id`. |
 | `event_type` | string | The event name, for example `campaign.reply_received`. |
 | `organization_id` | UUID | The organization the event belongs to. |
 | `created_at` | string | RFC 3339 UTC timestamp of when the event was dispatched. |
@@ -453,7 +453,7 @@ def verify(secret: str, header: str, raw_body: bytes) -> bool:
     return hmac.compare_digest(expected, v1)
 ```
 
-Use `X-Warmbly-Event-Id` (or the payload `id` field) as an idempotency key to dedupe replays. The same event id can arrive more than once if a retry fires before Warmbly receives your `2xx`.
+Use `X-Warmbly-Event-Id` (or the payload `id` field) as an idempotency key to dedupe replays. The same event id can arrive more than once if a retry fires before Warmbly receives your `2xx`. Delivery is at least once: Warmbly enqueues one delivery per endpoint for each event id, but never promises it will not send that delivery again, so the id is the key to dedupe on. A tracked open or click that Warmbly processes a second time (after a restart, or when an operator replays dead letters) keeps its event id.
 
 ## Retries and backoff
 

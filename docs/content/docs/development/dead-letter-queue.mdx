@@ -1,0 +1,50 @@
+---
+title: Dead-letter queue
+description: How the NATS event bus retries a failing message, parks it, keeps it, and how an operator replays it under a grant.
+---
+
+The dead-letter queue exists on the NATS event bus only. Kafka deployments keep their own retention and replay tools, and `warmblyctl events` refuses to run against them. A consumer opts in; the tracking-events consumer does today. A consumer that has not opted in keeps its one-second retry and never parks anything.
+
+## Retry and parking
+
+A handler that returns an error is retried with a growing delay: 1 second, 5 seconds, 30 seconds, 2 minutes, then 10 minutes between every later attempt. A message is parked after its eighth delivery, about 33 minutes after the first. The broker allows ten deliveries, so two stay in reserve for a delivery that never reported back.
+
+- A message past its eighth delivery is parked without running the handler again.
+- When the broker gives up on a message after its last delivery, the process reads it back from the source stream and parks it, so a handler that crashed on every attempt still leaves a dead letter.
+- A message is terminated only after its dead letter is stored. If the queue cannot be written, the message stays on the source stream and is tried again.
+
+A dead letter keeps the payload byte for byte and records the source stream, sequence, subject, consumer, attempt count and a clipped failure text. Its identity is the source stream, sequence and consumer, so parking the same message twice stores it once.
+
+## Retention
+
+The dead-letter stream keeps records for as long as the source stream keeps messages (`MaxAge` of the source stream, 7 days unless you set it), and follows a change of that setting. Expiry is silent in the broker, so Warmbly makes it visible:
+
+- every 10 minutes a process that parks messages warns about dead letters older than 75 percent of the retention that nobody replayed
+- **Setup and health** shows the number of dead letters, the age of the oldest, how many are near expiry, failed and refused replays, and messages that could not be parked
+- a replay of a record whose source message has expired is refused and audited
+
+A dead letter that outlives its source message cannot be replayed, because replay verifies against the source.
+
+## Replay
+
+A replay republishes a dead letter to the subject it came from. It is at-least-once: a record published and not yet marked is published again under the same message id, which the broker collapses while its duplicate window lasts, and a consumer must tolerate the repeat that remains.
+
+The tracking consumer tolerates that repeat: its writes are keyed on the event's `event_id`, so a replayed open or click logs once and its webhook keeps its event id. See [events](/development/events/#tracking-events). Integration actions and connected CRMs run once per event id as well (see the contract in [events](/development/events/#tracking-events)). Other consumers on the bus are not made idempotent by this.
+
+A record is replayed only when all of these hold:
+
+- it names this bus's stream and a subject under its prefix
+- the consumer that failed it still exists and still reads that exact subject
+- the same message, with the same subject and payload, is still on the source stream
+- it has been replayed fewer than three times
+
+A run needs a grant. A grant names who authorized it, why, a consumer or a single dead letter, the most records it allows (up to 1000) and how long it lasts (an hour by default, 24 hours at most). The grant narrows the run: a filter outside it is refused. Grants and every replay step are written to an append-only audit stream that refuses deletes and purges and is kept for a year. A step that cannot be audited is not taken.
+
+```bash
+warmblyctl events dlq
+warmblyctl events replay-grant --actor you@example.com --reason 'incident 42' --consumer <consumer> --max 50
+warmblyctl events replay --actor you@example.com --grant <grant-id> --consumer <consumer> --dry-run
+warmblyctl events replay --actor you@example.com --grant <grant-id> --consumer <consumer> --limit 50
+```
+
+`--limit` counts every record a run acts on, refusals included, and `--after-seq` resumes a scan. The commands read the same `NATS_*` settings as the backend and need `EVENTBUS_PROVIDER=nats`.

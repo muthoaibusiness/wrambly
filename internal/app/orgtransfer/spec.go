@@ -1026,6 +1026,8 @@ var Tables = []Table{
 		// reference, which the importer blanks when send history stays behind.
 		Name: "email_link_clicks", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
+		// event_key names an event on the source instance's bus. It leaves no gap here, and a copy would collide with a row this instance logged itself.
+		ResetOnImport: []string{"event_key"},
 	},
 	{
 		// The per-event open log beside the click log: same keys, same
@@ -1033,6 +1035,8 @@ var Tables = []Table{
 		// instance, used only to group a step's opens.
 		Name: "email_opens", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
+		// Same as email_link_clicks: the key only means something on the instance that wrote it.
+		ResetOnImport: []string{"event_key"},
 	},
 
 	// ---------- delivery events ----------

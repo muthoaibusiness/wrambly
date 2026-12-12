@@ -100,14 +100,14 @@ See [Automatic inbox tagging](/guides/inbox-tagging/), [Advisor](/guides/advisor
 
 | Setting | Default | What it holds |
 |---|---|---|
-| `retention.engagement_event_days` | 365 | Per-event open and click logs: client, device, approximate location |
+| `retention.engagement_event_days` | 365 | Per-event open and click logs: client, device, approximate location. Never applied below 8 days |
 | `retention.form_event_days` | 180 | Form funnel events: views, starts, field-level drop-off |
 | `retention.audit_log_days` | 90 | The audit trail: actor, IP address, user agent, change payload |
 | `retention.warmup_mail_days` | 30 | Warmup mail in the mailboxes themselves, and the stored copy of each message's body. Deleted by the platform once older than this, wherever the mailbox files it; a mailbox can set its own window |
 | `retention.warmup_event_days` | 365 | Per-message warmup records: tokens, receipts, tampering events, spam moves and their attribution, spam reports, which messages belong to a warmup thread, and linked instances' retired warmup commands and reports. The daily sent and received counts behind the analytics are kept. When each mailbox's owner last acted in it (five-minute marks, no message content) is kept 30 days whatever this is set to |
 | `retention.campaign_log_days` | 0 (kept) | Each campaign's activity feed: failed and deferred sends, pauses and their reasons |
 | `retention.notification_days` | 0 (kept) | In-app notifications, read or unread. One still waiting to be emailed is kept until it is sent or skipped |
-| `retention.webhook_delivery_days` | 0 (kept) | Each webhook endpoint's delivery log of settled deliveries, with the payload and the response excerpt. A delivery still being retried is kept until it settles |
+| `retention.webhook_delivery_days` | 0 (kept) | Each webhook endpoint's delivery log of settled deliveries, with the payload and the response excerpt. A delivery still being retried is kept until it settles. Never applied below 8 days |
 
 The event logs take 1 to 3,650 days. Each history feed takes 0, which keeps everything, or 1 to 3,650 days. These are the settings a retention or privacy policy applies to, because each window is also how long the personal data in that log or feed is held; a feed left at 0 holds it until its campaign or workspace is deleted. The warmup mail window starts at 3 days and the warmup records window at 30, the least the engagement legs and the pool health bands need.
 

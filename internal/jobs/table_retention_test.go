@@ -67,6 +67,28 @@ func TestTableRetentionReadsWindowsAndSurvivesAFailingTable(t *testing.T) {
 }
 
 // An instance that never chose a feed window keeps its feeds; only bookkeeping is pruned.
+// A webhook delivery is kept at least as long as the bus can replay the event behind it; 0 still keeps them all.
+func TestTableRetentionNeverPrunesWebhookDeliveriesInsideTheReplayHorizon(t *testing.T) {
+	for days, want := range map[int]int{0: 0, 1: 8, 7: 8, 8: 8, 30: 30} {
+		store := &fakeTableRetention{before: map[string]time.Time{}}
+		windows := instancesettings.DefaultRetention()
+		windows.WebhookDeliveryDays = days
+		if err := NewTableRetentionJob(store, fixedRetention(windows)).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got, pruned := store.before["webhook_deliveries"]
+		if want == 0 {
+			if pruned {
+				t.Errorf("window %d pruned deliveries", days)
+			}
+			continue
+		}
+		if age := time.Since(got); age < time.Duration(want)*24*time.Hour-2*time.Hour || age > time.Duration(want)*24*time.Hour+2*time.Hour {
+			t.Errorf("window %d pruned before %v ago, want %d days", days, age, want)
+		}
+	}
+}
+
 func TestTableRetentionKeepsFeedsByDefault(t *testing.T) {
 	store := &fakeTableRetention{before: map[string]time.Time{}}
 	if err := NewTableRetentionJob(store, fixedRetention(instancesettings.DefaultRetention())).Run(context.Background()); err != nil {

@@ -389,6 +389,16 @@ const (
 	// Operator-editable under Instance settings.
 	EngagementEventRetentionDaysDefault = 365
 
+	// EngagementEventRetentionFloorDays keeps a log row at least as long as the
+	// event bus can still replay the event that wrote it (the default stream
+	// keeps a message for 7 days), so a replay never re-creates a pruned row.
+	EngagementEventRetentionFloorDays = 8
+
+	// WebhookDeliveryRetentionFloorDays keeps a settled delivery as long as the
+	// event that made it can be replayed, so a replay finds it instead of
+	// sending the customer the same webhook again. 0 (keep all) is unaffected.
+	WebhookDeliveryRetentionFloorDays = EngagementEventRetentionFloorDays
+
 	// AuditLogRetentionDaysDefault is how long the audit trail is kept. The
 	// trail carries IP addresses, user agents and change payloads, so this
 	// window is also how long that PII is held; a privacy-conscious operator

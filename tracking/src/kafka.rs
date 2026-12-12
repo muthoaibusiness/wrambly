@@ -32,7 +32,8 @@ pub const TRACKING_EVENT_SCHEMA: &str = r#"
         {"name": "ip_hash", "type": ["null", "string"], "default": null},
         {"name": "client_ip", "type": ["null", "string"], "default": null},
         {"name": "scanner", "type": ["null", "string"], "default": null},
-        {"name": "scanner_probable", "type": "boolean", "default": false}
+        {"name": "scanner_probable", "type": "boolean", "default": false},
+        {"name": "event_id", "type": ["null", "string"], "default": null}
     ]
 }
 "#;
@@ -118,6 +119,10 @@ impl ToAvroValue for TrackingEvent {
                 },
             ),
             ("scanner_probable", Value::Boolean(self.scanner_probable)),
+            (
+                "event_id",
+                Value::Union(1, Box::new(Value::String(self.event_id.clone()))),
+            ),
         ]
     }
 }
@@ -256,6 +261,53 @@ impl KafkaProducer {
 }
 
 #[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    /// A field the encoder writes but the schema lacks (or the reverse) is an
+    /// encode error on every event, which drops every open and click.
+    #[test]
+    fn schema_and_encoder_name_the_same_fields() {
+        let schema: serde_json::Value = serde_json::from_str(TRACKING_EVENT_SCHEMA).unwrap();
+        let mut declared: Vec<String> = schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap().to_string())
+            .collect();
+        let event = TrackingEvent {
+            event_id: crate::events::new_event_id(),
+            event_type: "EMAIL_OPENED".into(),
+            task_id: "t".into(),
+            original_url: None,
+            link_id: None,
+            timestamp: "x".into(),
+            user_agent: None,
+            ip_hash: None,
+            client_ip: None,
+            scanner: None,
+            scanner_probable: false,
+        };
+        let mut written: Vec<String> = event
+            .to_avro_value()
+            .into_iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        declared.sort();
+        written.sort();
+        assert_eq!(declared, written);
+        // Added after the first release of the schema, so it must stay optional with a null default.
+        let field = schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "event_id")
+            .unwrap();
+        assert_eq!(field["default"], serde_json::Value::Null);
+    }
+}
+
+#[cfg(test)]
 mod registry_tests {
     use super::*;
     use crate::events::TrackingEvent;
@@ -284,6 +336,7 @@ mod registry_tests {
         let encoder = AvroEncoder::new(settings);
 
         let event = TrackingEvent {
+            event_id: crate::events::new_event_id(),
             event_type: "EMAIL_OPENED".to_string(),
             task_id: uuid::Uuid::new_v4().to_string(),
             original_url: None,

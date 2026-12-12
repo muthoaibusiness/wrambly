@@ -229,14 +229,35 @@ func (s *service) throttled(ctx context.Context, orgID uuid.UUID, eventType mode
 	return false
 }
 
+// eventClaimTTL outlives the dead-letter retention, so a replay still finds the claim.
+const eventClaimTTL = 30 * 24 * time.Hour
+
+// claimEvent reports whether this is the first dispatch of a durable event id. Fails open without a cache
+// or when it errors: a repeat then reaches the sinks again, as it did before the claim existed.
+func (s *service) claimEvent(ctx context.Context, id uuid.UUID) bool {
+	if s.cache == nil {
+		return true
+	}
+	ok, err := s.cache.SetNX(ctx, "wh:evt:"+id.String(), 1, eventClaimTTL).Result()
+	if err != nil {
+		return true
+	}
+	return ok
+}
+
 func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error) {
 	eventID := uuid.New()
+	firstSight := true
 	if durableID := repository.SendResultEffectEventID(ctx); durableID != uuid.Nil {
 		eventID = durableID
+		firstSight = s.claimEvent(ctx, durableID)
 	}
 
-	for _, sink := range s.recordSinks {
-		sink(ctx, orgID, eventType, data)
+	// A repeat of a durable event reaches the sinks once: they write to systems we cannot de-duplicate.
+	if firstSight {
+		for _, sink := range s.recordSinks {
+			sink(ctx, orgID, eventType, data)
+		}
 	}
 
 	// Global per-org, per-event-type fan-out throttle. Stops a per-contact
@@ -249,7 +270,7 @@ func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType model
 
 	// Fan the event to non-webhook subscribers (integration actions) first,
 	// independently of whether any webhook endpoint is configured.
-	if s.sink != nil {
+	if s.sink != nil && firstSight {
 		s.sink(ctx, orgID, eventType, stampAutomationDepth(ctx, data))
 	}
 

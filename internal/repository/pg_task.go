@@ -117,6 +117,8 @@ type ScheduledEmailItem struct {
 
 // TaskRepository defines methods for task data access
 type TaskRepository interface {
+	// MessageIDSpansAccounts reports a Message-ID carried by tasks of more than one mailbox, which no report may be attributed by.
+	MessageIDSpansAccounts(ctx context.Context, messageID string) (bool, error)
 	// Create operations
 	CreateTask(ctx context.Context, task *Task) error
 	CreateCampaignTask(ctx context.Context, campaignTask *CampaignTask) error
@@ -1603,4 +1605,18 @@ func (r *taskRepository) MarkDirectClicked(ctx context.Context, taskID uuid.UUID
 		return false, err
 	}
 	return count == 1, nil
+}
+
+func (r *taskRepository) MessageIDSpansAccounts(ctx context.Context, messageID string) (bool, error) {
+	bare := strings.Trim(strings.TrimSpace(messageID), "<>")
+	if bare == "" {
+		return false, nil
+	}
+	var spans bool
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT email_account_id) > 1
+		FROM tasks
+		WHERE message_id = $1 OR message_id = $2
+	`, bare, "<"+bare+">").Scan(&spans)
+	return spans, err
 }

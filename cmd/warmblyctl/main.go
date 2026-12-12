@@ -88,6 +88,8 @@ func dispatch(ctx context.Context, args []string) error {
 		return runFleet(ctx, args[1:])
 	case "inbox-tag":
 		return runInboxTag(ctx, args[1:])
+	case "events":
+		return runEvents(ctx, args[1:])
 	case "partner":
 		return runPartner(ctx, args[1:])
 	case "keys":
@@ -130,6 +132,9 @@ var commands = []command{
 	{"keys generate", "Print fresh values for the instance-wide keys and tokens", composeExec + "keys generate CREDENTIALS_ENCRYPTION_KEY"},
 	{"inbox-tag backfill", "Classify mail that arrived before automatic tagging was switched on", composeExec + "inbox-tag backfill --org you@example.com --days 30 --dry-run"},
 	{"inbox-tag follow-ups", "Recompute who owes whom a reply from stored mail and classifications", composeExec + "inbox-tag follow-ups --org you@example.com"},
+	{"events dlq", "Show how many dead letters the NATS event bus holds and how many were replayed", composeExec + "events dlq --json"},
+	{"events replay-grant", "Authorize a bounded replay of dead letters for one consumer or one dead letter; prints the grant id", composeExec + "events replay-grant --actor you@example.com --reason 'incident 42' --consumer <consumer> --max 50"},
+	{"events replay", "Republish dead letters that still verify against the source stream, under a grant; a dry run without --grant", composeExec + "events replay --actor you@example.com --grant <grant-id> --consumer <consumer> --limit 50"},
 	{"org list", "List the workspaces on this instance with their id, owner, and size", composeExec + "org list"},
 	{"org export", "Write a whole workspace to a portable archive file", composeExec + "org export --org you@example.com --out /tmp/workspace.warmbly.zip"},
 	{"org import", "Apply an archive to a workspace on this instance", composeExec + "org import --org you@example.com --file /tmp/workspace.warmbly.zip"},

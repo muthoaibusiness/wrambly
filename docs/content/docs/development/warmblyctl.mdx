@@ -274,6 +274,9 @@ The [shared authentication reference](/api/authentication/) remains the backend 
 | [`org list`](#org-list) | Lists the workspaces on this instance with their id, owner, and size |
 | [`org export`](#org-export) | Writes a whole workspace to a portable archive file |
 | [`org import`](#org-import) | Applies an archive to a workspace on this instance |
+| [`events dlq`](#events) | Shows how many dead letters the NATS event bus holds |
+| [`events replay-grant`](#events) | Authorizes a bounded replay of dead letters and prints the grant id |
+| [`events replay`](#events) | Republishes verified dead letters under a grant; a dry run needs none |
 | [`db load`](#db-load) | Shows what the database is busy with: connections by service, costliest queries, largest tables |
 
 `warmblyctl --help` lists them, and `warmblyctl <command> --help` prints one command's flags with an example. The [API commands](#the-api-commands) are further down, because they authenticate differently.
@@ -687,6 +690,18 @@ The command accepts archive format versions supported by this binary, including 
 The input path must resolve to a regular file before opening, and the opened descriptor must identify the same regular file. Linux, macOS and supported BSD builds use a nonblocking open so descriptor verification also covers a path changed to a FIFO. These checks and the archive fingerprints detect ordinary file changes; they do not create a filesystem snapshot or interrupt a source read already in progress.
 
 This is an inventory observation, not malware certification, import approval or send eligibility. It does not change archives, stored rows, private bytes, MIME metadata, duplication, restore or queued sends. It does not inspect live storage, retained queue messages, orphan objects, other archives or concurrent writes. Any later eligibility transition needs its own compatible migration stage covering old readers, retained messages, portability and rollback.
+
+## events
+
+Inspects and replays the [dead-letter queue](/development/dead-letter-queue/) of the NATS event bus. It talks to NATS only and needs `EVENTBUS_PROVIDER=nats`.
+
+```bash
+docker compose -p warmbly exec backend warmblyctl events dlq
+docker compose -p warmbly exec backend warmblyctl events replay-grant --actor you@example.com --reason 'incident 42' --consumer <consumer> --max 50
+docker compose -p warmbly exec backend warmblyctl events replay --actor you@example.com --grant <grant-id> --consumer <consumer> --limit 50
+```
+
+`events replay` refuses to run without a grant unless `--dry-run` is set. The grant, the run and every record's outcome are written to the audit stream.
 
 ## partner
 
