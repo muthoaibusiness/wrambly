@@ -80,7 +80,7 @@ Hiding only narrows what the existing plan, permission and partner gates already
 - [x] Toggle list narrowed to 8 tabs, with a route map
 - [x] Proposal saved as Markdown in `docs/proposals/`
 - [x] Backup of the main org: full `pg_dump` plus `.env` and encryption key in `~/warmbly-backups/`, verified (658 entries, 7 orgs, 23 mailboxes, 1 encrypted key)
-- [x] Migration `000432` and repository (`disabled_features`, atomic per-key write)
+- [x] Migration `000433` (renumbered after `main` took `000432`) and repository (`disabled_features`, atomic per-key write)
 - [x] `PATCH /organization/current/features` (audited as entity `organization`, so the existing realtime spine refreshes sidebars); `disabled_features` returned on the org list the dashboard boots with
 - [x] Control Warmbly page (read-only for non-managers), sidebar filter and redirect
 - [x] Docs: `api/endpoints.mdx`, new guide page, export/import note

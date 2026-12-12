@@ -713,7 +713,7 @@ docker compose -p warmbly exec backend warmblyctl instant-actions list --state f
 docker compose -p warmbly exec backend warmblyctl instant-actions list --org you@example.com --campaign <campaign-id> --json
 ```
 
-A fire is `accepted` when it is claimed, `running` while its actions execute, and `succeeded` or `failed` when it ends. A fire that fails, runs past its 60 second deadline or is left open by a crashed process for 15 minutes is `failed`, and is never retried, because an action may already have run. The row names the stage that failed and a class (`error`, `timeout`, `canceled`, `panic`, `lease_expired`), never the error text or any contact data. The consumer closes interrupted fires every five minutes, and closed rows are pruned after 30 days. The table needs migration `000436`; the previous release claims fires without writing it and keeps working.
+A fire is `accepted` when it is claimed, `running` while its actions execute, and `succeeded` or `failed` when it ends. A fire that fails, runs past its 60 second deadline or is left open by a crashed process for 15 minutes is `failed`, and is never retried, because an action may already have run. The row names the stage that failed and a class (`error`, `timeout`, `canceled`, `panic`, `lease_expired`), never the error text or any contact data. The consumer closes interrupted fires every five minutes, and closed rows are pruned after 30 days. The table needs migration `000437`; the previous release claims fires without writing it and keeps working.
 
 ## partner
 
