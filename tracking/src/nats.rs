@@ -6,6 +6,7 @@ use rustls::pki_types::{pem::PemObject, CertificateDer};
 use crate::config::Config;
 use crate::events::TrackingEvent;
 use crate::observability;
+use crate::producer::{retry_publish, PUBLISH_RETRY};
 
 /// NatsProducer publishes tracking events to NATS JetStream as JSON. The subject
 /// is `<prefix>.<topic>` (e.g. `warmbly.tracking-events`), matching the Go
@@ -92,29 +93,48 @@ impl NatsProducer {
             }
         };
 
-        // Await the stream ack so a missing stream / no-responders surfaces as an
-        // error rather than a silent drop.
-        // The broker collapses a second publish of the same id inside its duplicate window.
-        let err: Option<String> = match self
-            .js
-            .publish_with_headers(self.subject.clone(), msg_id_headers(&event), payload.into())
-            .await
-        {
-            Ok(ack) => ack.await.err().map(|e| e.to_string()),
-            Err(e) => Some(e.to_string()),
-        };
+        // Every offer is the same event under the same Nats-Msg-Id, so the broker collapses an offer that landed
+        // after its ack was lost. Awaiting the ack is what turns a missing stream or no responders into an error.
+        let js = self.js.clone();
+        let subject = self.subject.clone();
+        let headers = msg_id_headers(&event);
+        let result = retry_publish(PUBLISH_RETRY, || {
+            let (js, subject, headers, payload) = (
+                js.clone(),
+                subject.clone(),
+                headers.clone(),
+                payload.clone(),
+            );
+            async move {
+                match js
+                    .publish_with_headers(subject, headers, payload.into())
+                    .await
+                {
+                    Ok(ack) => ack.await.map(|_| ()).map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+        })
+        .await;
 
-        match err {
-            None => tracing::debug!(
+        match result {
+            Ok(1) => tracing::debug!(
                 "Published {} event for task {}",
                 event.event_type,
                 event.task_id
             ),
-            Some(e) => observability::report_issue(
-                "Failed to publish tracking event to NATS",
+            Ok(n) => tracing::warn!(
+                "Published {} event {} for task {} after {} attempts",
+                event.event_type,
+                event.event_id,
+                event.task_id,
+                n
+            ),
+            Err(e) => observability::report_issue(
+                "Failed to publish tracking event to NATS after retries",
                 &format!(
-                    "event_type={}, task_id={}, error={}",
-                    event.event_type, event.task_id, e
+                    "event_id={}, event_type={}, task_id={}, attempts={}, error={}",
+                    event.event_id, event.event_type, event.task_id, PUBLISH_RETRY.attempts, e
                 ),
             ),
         }
@@ -231,6 +251,59 @@ mod tests {
         let mut stream = js.get_stream(&name).await.expect("stream");
         let stored = stream.info().await.expect("info").state.messages;
         assert_eq!(stored, 2, "one retried event and one other event");
+        js.delete_stream(&name).await.expect("cleanup");
+    }
+
+    /// The bus goes down while an event is being published and comes back inside the retry window: the event
+    /// is stored once. Needs P61_DISPOSABLE_NATS as above plus P61_NATS_CONTAINER, the disposable container's
+    /// name, which this test stops and starts; run with `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn an_event_published_during_an_outage_lands_once_after_recovery() {
+        let url = std::env::var("P61_DISPOSABLE_NATS").expect("P61_DISPOSABLE_NATS");
+        let container = std::env::var("P61_NATS_CONTAINER").expect("P61_NATS_CONTAINER");
+        assert!(
+            url.contains("127.0.0.1") && !url.contains(":4222") && container.starts_with("p61-"),
+            "not a disposable broker"
+        );
+        let docker = |verb: &str| {
+            assert!(std::process::Command::new("docker")
+                .args([verb, &container])
+                .output()
+                .expect("docker")
+                .status
+                .success());
+        };
+        let client = async_nats::connect(&url).await.expect("connect");
+        let js = jetstream::new(client);
+        let name = format!("P61_{}", new_event_id().replace('-', ""));
+        let subject = format!("p61.{}.tracking-events", name);
+        js.create_stream(jetstream::stream::Config {
+            name: name.clone(),
+            subjects: vec![subject.clone()],
+            ..Default::default()
+        })
+        .await
+        .expect("create stream");
+        let producer = NatsProducer {
+            js: js.clone(),
+            subject,
+        };
+
+        docker("stop");
+        let event = sample(new_event_id());
+        let publishing = tokio::spawn({
+            let producer = producer.clone();
+            let event = event.clone();
+            async move { producer.publish(event).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        docker("start");
+        publishing.await.expect("publish task");
+
+        let mut stream = js.get_stream(&name).await.expect("stream");
+        let stored = stream.info().await.expect("info").state.messages;
+        assert_eq!(stored, 1, "the event must land exactly once after recovery");
         js.delete_stream(&name).await.expect("cleanup");
     }
 }
