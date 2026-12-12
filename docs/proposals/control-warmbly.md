@@ -80,7 +80,7 @@ Hiding only narrows what the existing plan, permission and partner gates already
 - [x] Toggle list narrowed to 8 tabs, with a route map
 - [x] Proposal saved as Markdown in `docs/proposals/`
 - [x] Backup of the main org: full `pg_dump` plus `.env` and encryption key in `~/warmbly-backups/`, verified (658 entries, 7 orgs, 23 mailboxes, 1 encrypted key)
-- [x] Migration `000431` and repository (`disabled_features`, atomic per-key write)
+- [x] Migration `000432` and repository (`disabled_features`, atomic per-key write)
 - [x] `PATCH /organization/current/features` (audited as entity `organization`, so the existing realtime spine refreshes sidebars); `disabled_features` returned on the org list the dashboard boots with
 - [x] Control Warmbly page (read-only for non-managers), sidebar filter and redirect
 - [x] Docs: `api/endpoints.mdx`, new guide page, export/import note
@@ -88,7 +88,7 @@ Hiding only narrows what the existing plan, permission and partner gates already
 - [x] `make check-migrations` passes (431 migrations, no duplicates)
 - [ ] (not run here) `make lint`: stops at `join-check` (needs util-linux `flock`, absent on macOS) and `golangci-lint` is not installed here; `gofmt` and `go vet` on touched packages are clean
 - [ ] (not run here) `pnpm typecheck` once `libphonenumber-js` is installed (missing in `web/node_modules`, unrelated to this change)
-- [x] Backend booted on the dev stack: migration 000431 applied clean (not dirty), 7 orgs intact, `/health` 200
+- [x] Backend booted on the dev stack: migration 000432 applied clean (not dirty), 7 orgs intact, `/health` 200
 - [x] Toggled in the running dashboard (owner confirmed it works)
 - [ ] (not run here) `pnpm types:check` and `pnpm lint` in `docs/` (`docs/node_modules` is not installed)
 - [x] Committed on `feat/control-warmbly` (not pushed, no PR yet)
