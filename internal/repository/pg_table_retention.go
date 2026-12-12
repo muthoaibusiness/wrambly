@@ -90,3 +90,9 @@ func (r *TableRetentionRepository) PruneInstantFireRuns(ctx context.Context, bef
 	return DeleteInBatches(ctx, r.db, "instant_fire_runs",
 		`SELECT ctid FROM instant_fire_runs WHERE state IN ('succeeded', 'failed') AND finished_at < $2 LIMIT $1`, before)
 }
+
+// PruneWebhookEventClaims drops claims made before before, which is past the window a dead letter can still be replayed in.
+func (r *TableRetentionRepository) PruneWebhookEventClaims(ctx context.Context, before time.Time) (int64, error) {
+	return DeleteInBatches(ctx, r.db, "webhook_event_claims",
+		`SELECT ctid FROM webhook_event_claims WHERE claimed_at < $2 LIMIT $1`, before)
+}

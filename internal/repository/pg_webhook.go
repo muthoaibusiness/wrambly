@@ -42,6 +42,10 @@ type WebhookRepository interface {
 	// explicitly (never via the empty-filter wildcard).
 	MatchingEndpoints(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) ([]models.WebhookEndpoint, error)
 
+	// ClaimWebhookEvent records that a durable event id is being sent to the sinks and reports whether this call was
+	// the first. The claim commits on its own, so it holds even if the caller's transaction later rolls back.
+	ClaimWebhookEvent(ctx context.Context, orgID, eventID uuid.UUID) (bool, error)
+
 	// App-materialized endpoints (OAuth app-level webhook subscriptions). One row
 	// per (app, org); reconciliation upserts them from the app config + grants.
 	UpsertAppEndpoint(ctx context.Context, orgID, appID uuid.UUID, url, secret string, eventTypes []string) error
@@ -810,4 +814,12 @@ func (r *webhookRepository) ListEventDrops(ctx context.Context, orgID uuid.UUID,
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+func (r *webhookRepository) ClaimWebhookEvent(ctx context.Context, orgID, eventID uuid.UUID) (bool, error) {
+	tag, err := r.db.Exec(ctx, `INSERT INTO webhook_event_claims (event_id, organization_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING`, eventID, orgID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

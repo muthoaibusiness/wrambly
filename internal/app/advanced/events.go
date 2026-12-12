@@ -53,6 +53,15 @@ func (s *service) emit(ctx context.Context, orgID uuid.UUID, eventType models.We
 	repository.AfterSendResultCommit(ctx, func(ctx context.Context) { _, _ = s.dispatcher.Dispatch(ctx, orgID, eventType, data) })
 }
 
+// emitOnce emits an event whose id is derived from key, the same on every delivery of the business event it reports,
+// so a redelivered bus event reaches webhook endpoints and integration sinks once. An id already in ctx wins.
+func (s *service) emitOnce(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data map[string]any, key string) {
+	if key != "" && repository.SendResultEffectEventID(ctx) == uuid.Nil {
+		ctx = repository.WithEffectEventID(ctx, models.StableWebhookEventID(orgID, eventType, key))
+	}
+	s.emit(ctx, orgID, eventType, data)
+}
+
 // EmitCampaignEvent dispatches a campaign event (e.g. from a sequence "notify"
 // action node) to customer webhooks and wired integrations. Best-effort — a
 // dispatch hiccup must never block the sending pipeline.
