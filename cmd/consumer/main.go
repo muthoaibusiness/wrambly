@@ -664,6 +664,9 @@ func main() {
 	// result never came back, so a lead is never held in flight forever.
 	go jobsService.StartStuckSendReclaimer(ctx, 5*time.Minute)
 
+	// Closes instant automation fires a crashed process left accepted or running; none is retried.
+	go jobsService.StartInstantFireReaper(ctx, 5*time.Minute)
+
 	// Switches off custom-server mailboxes whose server has refused every connection for days.
 	go jobsService.StartUnreachableMailboxSweep(ctx, time.Hour)
 

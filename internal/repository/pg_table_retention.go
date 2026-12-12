@@ -83,3 +83,10 @@ func (r *TableRetentionRepository) PruneDeliveredSendResultEffects(ctx context.C
 		                   AND (t.send_result_applied_at IS NULL OR t.status = 'dead_lettered'))
 		 LIMIT $1`, before)
 }
+
+// PruneInstantFireRuns drops closed instant fire runs finished before before. A run still accepted or running stays
+// for the reaper to close.
+func (r *TableRetentionRepository) PruneInstantFireRuns(ctx context.Context, before time.Time) (int64, error) {
+	return DeleteInBatches(ctx, r.db, "instant_fire_runs",
+		`SELECT ctid FROM instant_fire_runs WHERE state IN ('succeeded', 'failed') AND finished_at < $2 LIMIT $1`, before)
+}

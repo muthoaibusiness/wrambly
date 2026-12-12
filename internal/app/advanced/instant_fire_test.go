@@ -35,9 +35,26 @@ func (f instantCampaigns) GetByID(context.Context, uuid.UUID) (*models.Campaign,
 // instantProgress claims by a real compare-and-set, like the UPDATE it stands in for.
 type instantProgress struct {
 	repository.CampaignProgressRepository
-	mu      sync.Mutex
-	claimed map[string]bool
-	claims  atomic.Int32
+	mu       sync.Mutex
+	claimed  map[string]bool
+	claims   atomic.Int32
+	started  atomic.Int32
+	finished []repository.InstantFireResult
+	stampErr error
+}
+
+func (f *instantProgress) StartInstantFire(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) error {
+	f.started.Add(1)
+	return nil
+}
+func (f *instantProgress) FinishInstantFire(_ context.Context, _, _, _ uuid.UUID, _ string, res repository.InstantFireResult) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finished = append(f.finished, res)
+	return nil
+}
+func (f *instantProgress) RecordEmailSent(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	return f.stampErr
 }
 
 func (f *instantProgress) GetContactProgress(context.Context, uuid.UUID, uuid.UUID) ([]repository.CampaignContactProgress, error) {

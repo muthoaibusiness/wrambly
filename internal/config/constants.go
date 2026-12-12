@@ -274,6 +274,10 @@ const (
 	// it must stay well clear of a slow provider handshake.
 	CampaignSendReclaimAfterMinutes = 30
 
+	// InstantFireLeaseMinutes is how long a claimed instant fire may stay accepted or running before it is
+	// closed as failed. It is far above the fire's own deadline, so only a crashed process leaves one that old.
+	InstantFireLeaseMinutes = 15
+
 	// CampaignThreadParentRecheckSeconds is how soon a step replying in a thread
 	// looks again while the email it answers has no confirmed outcome.
 	CampaignThreadParentRecheckSeconds = 120

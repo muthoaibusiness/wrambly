@@ -90,6 +90,8 @@ func dispatch(ctx context.Context, args []string) error {
 		return runInboxTag(ctx, args[1:])
 	case "events":
 		return runEvents(ctx, args[1:])
+	case "instant-actions":
+		return runInstantActions(ctx, args[1:])
 	case "partner":
 		return runPartner(ctx, args[1:])
 	case "keys":
@@ -135,6 +137,7 @@ var commands = []command{
 	{"events dlq", "Show how many dead letters the NATS event bus holds and how many were replayed", composeExec + "events dlq --json"},
 	{"events replay-grant", "Authorize a bounded replay of dead letters for one consumer or one dead letter; prints the grant id", composeExec + "events replay-grant --actor you@example.com --reason 'incident 42' --consumer <consumer> --max 50"},
 	{"events replay", "Republish dead letters that still verify against the source stream, under a grant; a dry run without --grant", composeExec + "events replay --actor you@example.com --grant <grant-id> --consumer <consumer> --limit 50"},
+	{"instant-actions list", "List instant automation fires by state: accepted, running, succeeded or failed (a failed fire is never retried)", composeExec + "instant-actions list --state failed --since 72h"},
 	{"org list", "List the workspaces on this instance with their id, owner, and size", composeExec + "org list"},
 	{"org export", "Write a whole workspace to a portable archive file", composeExec + "org export --org you@example.com --out /tmp/workspace.warmbly.zip"},
 	{"org import", "Apply an archive to a workspace on this instance", composeExec + "org import --org you@example.com --file /tmp/workspace.warmbly.zip"},

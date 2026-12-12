@@ -368,6 +368,8 @@ A branch routes contacts by condition. Press **+** under a step and pick **If / 
 
 Reply intent, `opened`, and `clicked` can fire **instantly**, the moment the event lands rather than at the next scheduled step. A `reply intent is` path fires the moment the tagged reply lands, with no model call at routing time. These show a violet `instant` badge, and you can toggle it off per path to check at the next boundary instead. Instant still respects the window: it runs when they open or click within the N days, and never runs if they don't.
 
+An instant path runs at most once per contact, step and kind of event, and is never run a second time: if an action in it fails, the rest of the path still runs and the failure is recorded, because running an action twice (a deal, a task, a webhook) is the worse outcome. A path that is cut off after 60 seconds, or interrupted when a service stops, is recorded as failed the same way. An operator can list them by state with `warmblyctl instant-actions list`, see [warmblyctl](/development/warmblyctl/#instant-actions).
+
 </Fold>
 
 <Fold>

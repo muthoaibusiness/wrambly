@@ -297,6 +297,13 @@ type CampaignProgressRepository interface {
 	// RecordEmailClicked upsert/update it just before), so a missing row
 	// (claimed == false) safely means "nothing to fire".
 	ClaimInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string) (bool, error)
+	// StartInstantFire marks a claimed fire running. A fire already closed keeps its state.
+	StartInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string) error
+	// FinishInstantFire records how a claimed fire ended. A fire already closed (by FailStuckInstantFires) keeps its state.
+	FinishInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string, res InstantFireResult) error
+	// FailStuckInstantFires closes fires left accepted or running since before cutoff as failed, at most limit at a
+	// time, and returns them. Nothing is retried: an action may already have run.
+	FailStuckInstantFires(ctx context.Context, cutoff time.Time, limit int) ([]InstantFireRef, error)
 
 	// Query methods
 	GetCampaignProgress(ctx context.Context, campaignID uuid.UUID) (*CampaignProgress, error)
@@ -1339,19 +1346,87 @@ func (r *campaignProgressRepository) GetLatestReplyClass(ctx context.Context, co
 // caller that may run that kind's chain. Different kinds on the same step append
 // independently, so an open, a click, and a reply on one step each fire once.
 func (r *campaignProgressRepository) ClaimInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string) (bool, error) {
+	// The ledger row is written by the same statement as the claim, so no claimed fire is ever missing from it.
 	query := `
-		UPDATE campaign_contact_progress
-		SET instant_fired = array_append(instant_fired, $4)
-		WHERE campaign_id = $1
-		  AND contact_id = $2
-		  AND sequence_id = $3
-		  AND NOT ($4 = ANY(instant_fired))
+		WITH claimed AS (
+			UPDATE campaign_contact_progress
+			SET instant_fired = array_append(instant_fired, $4)
+			WHERE campaign_id = $1
+			  AND contact_id = $2
+			  AND sequence_id = $3
+			  AND NOT ($4 = ANY(instant_fired))
+			RETURNING campaign_id, contact_id, sequence_id
+		), run AS (
+			INSERT INTO instant_fire_runs (campaign_id, contact_id, sequence_id, event_kind, organization_id)
+			SELECT cl.campaign_id, cl.contact_id, cl.sequence_id, $4, c.organization_id
+			FROM claimed cl JOIN campaigns c ON c.id = cl.campaign_id
+			ON CONFLICT DO NOTHING
+		)
+		SELECT count(*) FROM claimed
 	`
-	tag, err := resultDB(ctx, r.db).Exec(ctx, query, campaignID, contactID, sequenceID, eventKind)
-	if err != nil {
+	var n int
+	if err := resultDB(ctx, r.db).QueryRow(ctx, query, campaignID, contactID, sequenceID, eventKind).Scan(&n); err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, nil
+}
+
+// InstantFireResult is how one claimed fire ended. Stage and Class name what failed and how, never why.
+type InstantFireResult struct {
+	Failed      bool
+	Stage       string
+	Class       string
+	NodesRun    int
+	NodesFailed int
+}
+
+// InstantFireRef names one fire in the ledger.
+type InstantFireRef struct {
+	CampaignID uuid.UUID
+	ContactID  uuid.UUID
+	SequenceID uuid.UUID
+	EventKind  string
+	State      string
+}
+
+func (r *campaignProgressRepository) StartInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE instant_fire_runs SET state = 'running', started_at = now()
+		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3 AND event_kind = $4 AND state = 'accepted'`,
+		campaignID, contactID, sequenceID, eventKind)
+	return err
+}
+
+func (r *campaignProgressRepository) FinishInstantFire(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, eventKind string, res InstantFireResult) error {
+	state := "succeeded"
+	if res.Failed {
+		state = "failed"
+	}
+	_, err := r.db.Exec(ctx, `
+		UPDATE instant_fire_runs
+		SET state = $5, failed_stage = NULLIF($6, ''), error_class = NULLIF($7, ''), nodes_run = $8, nodes_failed = $9, finished_at = now()
+		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3 AND event_kind = $4 AND state IN ('accepted', 'running')`,
+		campaignID, contactID, sequenceID, eventKind, state, res.Stage, res.Class, res.NodesRun, res.NodesFailed)
+	return err
+}
+
+func (r *campaignProgressRepository) FailStuckInstantFires(ctx context.Context, cutoff time.Time, limit int) ([]InstantFireRef, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE instant_fire_runs f
+		SET state = 'failed', failed_stage = 'interrupted', error_class = 'lease_expired', finished_at = now()
+		WHERE (f.campaign_id, f.contact_id, f.sequence_id, f.event_kind) IN (
+			SELECT campaign_id, contact_id, sequence_id, event_kind FROM instant_fire_runs
+			WHERE state IN ('accepted', 'running') AND accepted_at < $1
+			ORDER BY accepted_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+		RETURNING f.campaign_id, f.contact_id, f.sequence_id, f.event_kind, f.state`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InstantFireRef, error) {
+		var f InstantFireRef
+		err := row.Scan(&f.CampaignID, &f.ContactID, &f.SequenceID, &f.EventKind, &f.State)
+		return f, err
+	})
 }
 
 // progressIsEmailStep holds for a campaign_contact_progress row (alias) whose

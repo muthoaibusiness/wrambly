@@ -37,6 +37,9 @@ func (f *fakeTableRetention) PruneWorkerHealthSamples(_ context.Context, b time.
 func (f *fakeTableRetention) PruneDeliveredSendResultEffects(_ context.Context, b time.Time) (int64, error) {
 	return f.record("send_result_effects", b)
 }
+func (f *fakeTableRetention) PruneInstantFireRuns(_ context.Context, b time.Time) (int64, error) {
+	return f.record("instant_fire_runs", b)
+}
 
 type fixedRetention instancesettings.Retention
 
@@ -52,12 +55,13 @@ func TestTableRetentionReadsWindowsAndSurvivesAFailingTable(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failing table was not reported")
 	}
-	if len(store.before) != 5 {
-		t.Fatalf("pruned %d tables, want all five despite the failure: %v", len(store.before), store.before)
+	if len(store.before) != 6 {
+		t.Fatalf("pruned %d tables, want all six despite the failure: %v", len(store.before), store.before)
 	}
 	for table, days := range map[string]int{
 		"campaign_logs": 10, "webhook_deliveries": 20,
 		"worker_health_samples": workerHealthSampleKeepDays, "send_result_effects": sendResultEffectKeepDays,
+		"instant_fire_runs": instantFireRunKeepDays,
 	} {
 		age := time.Since(store.before[table])
 		if want := time.Duration(days) * 24 * time.Hour; age < want-2*time.Hour || age > want+2*time.Hour {
@@ -99,7 +103,7 @@ func TestTableRetentionKeepsFeedsByDefault(t *testing.T) {
 			t.Errorf("%s was pruned with no window set", feed)
 		}
 	}
-	if len(store.before) != 2 {
-		t.Fatalf("pruned %v, want only the worker health samples and delivered effects", store.before)
+	if len(store.before) != 3 {
+		t.Fatalf("pruned %v, want only the worker health samples, delivered effects and closed instant fires", store.before)
 	}
 }
