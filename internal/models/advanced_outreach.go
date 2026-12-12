@@ -648,6 +648,9 @@ const (
 	DeliverabilityEventOpen        DeliverabilityEventType = "open"
 	DeliverabilityEventClick       DeliverabilityEventType = "click"
 	DeliverabilityEventReply       DeliverabilityEventType = "reply"
+	// DeliverabilityEventDeferral is a delay notice for a send the receiving server is still retrying. It is
+	// evidence only: it never suppresses, never counts as a bounce and never reaches a breaker.
+	DeliverabilityEventDeferral DeliverabilityEventType = "deferral"
 
 	// Suppression-only sources: never ingested as deliverability events, but
 	// they share the column so one list explains why every entry is there.

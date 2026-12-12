@@ -87,7 +87,7 @@ Workers publish the same envelope shape back on `jobs.worker-events`:
 }
 ```
 
-Types: `NEW_EMAIL`, `INBOUND_BOUNCE`, `REMOVE_EMAIL`, `FLAGS_ADD`, `FLAGS_REMOVE`, `UPDATE_EMAIL`, `UPDATE_FOLDER`, `UPDATE_MAILBOX`, `DELETE_MAILBOX`, `TOKEN_UPDATE`, `HISTORY_ID_UPDATE`, `GRAPH_DELTA_UPDATE`, `SYNC_STATE`, `PUSH_STATE`, `EMAIL_SENT`, `EMAIL_FAILED`, `EMAIL_AUTH_ERROR`, `EMAIL_DISABLED`, `EMAIL_RATE_LIMITED`, `EMAIL_SERVER_ERROR`, `WORKER_HEALTH`.
+Types: `NEW_EMAIL`, `INBOUND_BOUNCE`, `INBOUND_DEFERRAL`, `REMOVE_EMAIL`, `FLAGS_ADD`, `FLAGS_REMOVE`, `UPDATE_EMAIL`, `UPDATE_FOLDER`, `UPDATE_MAILBOX`, `DELETE_MAILBOX`, `TOKEN_UPDATE`, `HISTORY_ID_UPDATE`, `GRAPH_DELTA_UPDATE`, `SYNC_STATE`, `PUSH_STATE`, `EMAIL_SENT`, `EMAIL_FAILED`, `EMAIL_AUTH_ERROR`, `EMAIL_DISABLED`, `EMAIL_RATE_LIMITED`, `EMAIL_SERVER_ERROR`, `WORKER_HEALTH`.
 
 The consumer registers one handler per type (`internal/app/consumer/events.go`); unregistered types are logged and acknowledged rather than redelivered. It handles them on ordered per-mailbox lanes (`CONSUMER_EVENT_CONCURRENCY`), keyed by the mailbox id each worker publishes under, so one mailbox's events stay in order while a burst from another mailbox does not queue behind them. On NATS a slow handler holds only its own mailbox's lane; on Kafka a mailbox shares a lane with the others its key hashes to. Unset, the number of mailboxes handled at once follows the consumer's database pool.
 

@@ -887,6 +887,12 @@ var table = []Entry{
 		Resolve:    envOr("IMAP_IDLE", "true"),
 	},
 	{
+		Key: "NDR_DEFERRAL_EVENTS", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Workers report a delay notice (a receiving server still retrying a send) as a deferral on that send. Off by default. Turn it on only after every consumer runs a release that knows the event; a consumer that does not drops it. A deferral never suppresses an address or counts as a bounce.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    boolOr("NDR_DEFERRAL_EVENTS", false),
+	},
+	{
 		Key: "GRAPH_PUSH", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Outlook mailboxes subscribe to Microsoft Graph change notifications at the backend's public HTTPS URL instead of only polling.",
 		DocsAnchor: docsMailboxSync,

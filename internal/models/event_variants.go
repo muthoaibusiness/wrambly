@@ -41,6 +41,7 @@ var JobEventBodies = map[JobEventType]any{
 	JobEventTypeNewEmail:         (*JobEventNewEmail)(nil),
 	JobEventTypeInboundBounce:    (*JobEventInboundBounce)(nil),
 	JobEventTypeInboundComplaint: (*JobEventInboundComplaint)(nil),
+	JobEventTypeInboundDeferral:  (*JobEventInboundDeferral)(nil),
 	JobEventTypeEmailUpdate:      (*JobEventEmailUpdate)(nil),
 	JobEventTypeRemoveEmail:      (*JobEventRemoveEmail)(nil),
 	JobEventTypeFlagsAdd:         (*JobEventFlags)(nil),

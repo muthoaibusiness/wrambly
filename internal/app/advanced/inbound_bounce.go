@@ -284,3 +284,83 @@ func (s *service) reportAccount(ctx context.Context, kind string, receivedBy uui
 	countReportOutcome(kind, reportCrossMailbox, receivedBy)
 	return account, nil
 }
+
+// RecordInboundDeferral records a delay notice the worker parsed as a deferral event on the send it is about, so
+// the contact's activity can say the mail is delayed rather than say nothing. It resolves the send, the mailbox
+// and the organization exactly as a bounce does, then writes one row and stops: no suppression, no campaign
+// progress, no breaker, no warmup health, no webhook. A later permanent bounce for the same send is a separate
+// event and supersedes it on read. The key names the notice, so a re-synced notice is one row and a second notice
+// from the server's next retry is another.
+func (s *service) RecordInboundDeferral(ctx context.Context, emailAccountID uuid.UUID, originalMessageID, failedRecipient, reason, noticeID string) *errx.Error {
+	originalMessageID = strings.Trim(strings.TrimSpace(originalMessageID), "<>")
+	noticeID = strings.TrimSpace(noticeID)
+	if originalMessageID == "" || noticeID == "" {
+		return nil
+	}
+	task, err := s.taskRepo.GetTaskByMessageID(ctx, originalMessageID)
+	if err != nil {
+		return errx.New(errx.Internal, "resolve deferral task by message id: "+err.Error())
+	}
+	if task == nil || task.TaskType == models.TaskTypeWarmup {
+		return nil
+	}
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "deferral", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
+	}
+	account, aerr := s.reportAccount(ctx, "deferral", emailAccountID, task)
+	if account == nil {
+		return aerr
+	}
+	ct, cerr := s.taskRepo.GetCampaignTask(ctx, task.ID)
+	if cerr != nil {
+		return errx.New(errx.Internal, "resolve campaign task for deferral: "+cerr.Error())
+	}
+	if ct == nil {
+		return nil // not a campaign send: there is no contact whose activity could carry it
+	}
+	req := &models.IngestDeliverabilityEventRequest{
+		EventType:      models.DeliverabilityEventDeferral,
+		Provider:       "inbound_ndr",
+		TaskID:         &task.ID,
+		CampaignID:     ct.CampaignID,
+		ContactID:      ct.ContactID,
+		RecipientEmail: failedRecipient,
+		Reason:         reason,
+		IdempotencyKey: "ndr-defer:" + originalMessageID + ":" + noticeID,
+	}
+	// A notice is unauthenticated mail: the address it names is shown only when it is the contact's own.
+	if ct.ContactID != nil {
+		contact, conErr := s.contactRepo.GetByID(ctx, *ct.ContactID)
+		switch {
+		case conErr != nil && conErr.Code != errx.NotFound:
+			return conErr
+		case conErr == nil && contact != nil:
+			req.RecipientEmail = contact.Email
+		}
+	}
+	if req.RecipientEmail == "" {
+		return nil
+	}
+	// A task, campaign or contact outside the mailbox's organization is refused, never stored.
+	if xerr := s.verifyEventOwnership(ctx, *account.OrganizationID, req); xerr != nil {
+		if xerr.Code == errx.NotFound {
+			countReportOutcome("deferral", reportCrossOrganization, emailAccountID)
+			return nil
+		}
+		return xerr
+	}
+	if cerr := s.repo.CreateDeliverabilityEvent(ctx, &models.DeliverabilityEvent{
+		OrganizationID: *account.OrganizationID,
+		CampaignID:     req.CampaignID,
+		TaskID:         req.TaskID,
+		ContactID:      req.ContactID,
+		EventType:      models.DeliverabilityEventDeferral,
+		Provider:       req.Provider,
+		RecipientEmail: req.RecipientEmail,
+		Reason:         req.Reason,
+		IdempotencyKey: req.IdempotencyKey,
+	}); cerr != nil {
+		return toErrx(cerr)
+	}
+	return nil
+}

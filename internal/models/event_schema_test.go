@@ -110,7 +110,7 @@ func TestEventAvroReadsPreUpgradeEnvelopes(t *testing.T) {
 
 // Unframed fixtures need their writer schema, just as registry decoding does.
 // branchesAfterFixtures are union branches added after the fixtures were written.
-var branchesAfterFixtures = []any{"warmbly.events.JobEventWarmupRescued", "warmbly.events.JobEventPushState", "warmbly.events.SyncWake"}
+var branchesAfterFixtures = []any{"warmbly.events.JobEventWarmupRescued", "warmbly.events.JobEventPushState", "warmbly.events.SyncWake", "warmbly.events.JobEventInboundDeferral"}
 
 // fieldsAfterFixtures are record fields added after the fixtures were written.
 var fieldsAfterFixtures = []any{"transport_generation", "sealed_secrets", "tls_unverified", "tls_pin", "push", "folder_coverage_observed_at", "full_mail_access", "full_check_seconds"}

@@ -206,6 +206,8 @@ A bounce that is not about the address still records the bounce and its cause, b
 
 A bounce notice or spam complaint is filed under the workspace that sent the email, including when it lands in a different mailbox of that workspace (a forward or a shared alias). One that lands in a mailbox of another workspace is ignored and counted in the backend log.
 
+When a receiving server cannot deliver yet and says it is still trying (a delay notice, status `4.x.x`), the contact's activity shows **Delivery delayed**. That is not a failure: the address is not suppressed, nothing counts as a bounce, and the campaign continues. If the server later gives up, its failure notice is recorded as a bounce in the usual way. Self-hosted instances turn this on with `NDR_DEFERRAL_EVENTS`; it is off by default.
+
 The cause of every bounce shows in the contact's activity, with "address kept" on the ones that were not about the address, and on the bounce entries of the suppression list. To record bounces without ever suppressing on them, turn off **Suppress addresses that bounce as invalid** under **Settings > Sending > Bounces**; it is on by default. The list, with anything you add by hand (addresses or whole domains), is under **Contacts > Suppression list**.
 
 Only a bounce about the address, or one nothing places, counts as a hard bounce toward the `5%` and `10%` bounce bands of [warmup pool safety](/guides/warmup/#pool-safety); a full mailbox, a block or a temporary failure does not. A full mailbox or a temporary failure is not reported against the sending mailbox at all.

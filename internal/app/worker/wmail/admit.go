@@ -177,6 +177,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	if err != nil {
 		return err
 	}
+	deferral := w.deferralReport(msg)
 	// Body first: a map entry without a body would make the message "known"
 	// on the next pass and never retried, while an orphaned body is harmless.
 	if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{
@@ -222,6 +223,9 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 			return err
 		}
 		if !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
+			if err == nil {
+				w.emitDeferral(deferral)
+			}
 			return err
 		}
 		log.Warn().Str("email_id", w.ID.String()).Msg("sync: legacy arrival publication; upgrade backend and consumer before workers for crash durability")
@@ -252,7 +256,16 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	if complaint != nil {
 		_ = w.onEvent(models.JobEventTypeInboundComplaint, complaint)
 	}
+	w.emitDeferral(deferral)
 	return nil
+}
+
+// emitDeferral reports a delay notice once its arrival is published. It is not part of the durable arrival: the
+// notice is evidence, a lost one changes no decision, and a repeat is recognised by its notice id.
+func (w *WMail) emitDeferral(deferral *models.JobEventInboundDeferral) {
+	if deferral != nil {
+		_ = w.onEvent(models.JobEventTypeInboundDeferral, deferral)
+	}
 }
 
 // retryUnmap removes the map entries a failed publish could not, and reports
