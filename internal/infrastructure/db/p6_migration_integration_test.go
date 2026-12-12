@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	beforeEventKey = 432 // last schema the previous release knows
-	afterEventKey  = 435
+	beforeEventKey = 433 // last schema the previous release knows
+	afterEventKey  = 436
 )
 
 func indexState(t *testing.T, c *pgx.Conn, name string) (exists, valid, unique, partial bool) {
