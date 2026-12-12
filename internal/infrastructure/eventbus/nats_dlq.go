@@ -78,8 +78,8 @@ type DeadLetterPolicy struct {
 type deadLetterKey struct{}
 
 // WithDeadLetter makes a subscription opened with the returned context park a message in the DLQ
-// stream after MaxAttempts failed deliveries, and space its retries by retrySchedule. The Kafka
-// backend ignores it.
+// stream after MaxAttempts failed deliveries, and space its retries by retrySchedule. On Kafka it
+// parks the record in `<topic>.dlq` after MaxAttempts handler attempts, with broker confirmation before the offset is stored.
 func WithDeadLetter(ctx context.Context, p DeadLetterPolicy) context.Context {
 	if p.MaxAttempts <= 0 {
 		p.MaxAttempts = defaultDeadLetterAttempts

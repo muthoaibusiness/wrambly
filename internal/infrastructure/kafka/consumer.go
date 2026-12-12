@@ -30,6 +30,20 @@ type Consumer struct {
 	closed          bool
 	retryLimit      int
 	assignmentEpoch atomic.Uint64
+	deadLetter      DeadLetterFunc
+}
+
+// DeadLetterFunc parks a record whose handler kept failing. It returns nil only once the record is
+// durably elsewhere, which is what lets the consumer store its offset and move on.
+type DeadLetterFunc func(ctx context.Context, msg *ckf.Message, attempts int, handlerErr error) error
+
+// SetDeadLetter makes a record that fails attempts times go to park instead of wedging its partition.
+// Without it an exhausted record is never skipped: the subscription reopens and replays it.
+func (cons *Consumer) SetDeadLetter(attempts int, park DeadLetterFunc) {
+	cons.mu.Lock()
+	defer cons.mu.Unlock()
+	cons.retryLimit = attempts
+	cons.deadLetter = park
 }
 
 type ConsumerConfig struct {
@@ -197,7 +211,16 @@ func (cons *Consumer) handleWithRetry(ctx context.Context, msg *ckf.Message, han
 		}
 		log.Error().Err(err).Msg("kafka message handler error; retrying before advancing offsets")
 		if attempt >= limit {
-			return fmt.Errorf("kafka: handler retry budget exhausted before offset storage: %w", err)
+			exhausted := fmt.Errorf("kafka: handler retry budget exhausted before offset storage: %w", err)
+			if park := cons.deadLetterFunc(); park != nil {
+				// A parked record is resolved; a record that could not be parked is not, and replays.
+				if perr := park(context.WithoutCancel(ctx), msg, attempt, err); perr != nil {
+					log.Error().Err(perr).Msg("kafka: parking an exhausted record failed; it will be replayed")
+					return errors.Join(exhausted, perr)
+				}
+				return nil
+			}
+			return exhausted
 		}
 		if err := consumerBackoff(ctx, backoff); err != nil {
 			return err
@@ -210,4 +233,10 @@ func (cons *Consumer) handleWithRetry(ctx context.Context, msg *ckf.Message, han
 		}
 		backoff = min(2*backoff, 5*time.Second)
 	}
+}
+
+func (cons *Consumer) deadLetterFunc() DeadLetterFunc {
+	cons.mu.Lock()
+	defer cons.mu.Unlock()
+	return cons.deadLetter
 }

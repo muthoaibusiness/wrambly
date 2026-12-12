@@ -3,7 +3,15 @@ title: Dead-letter queue
 description: How the NATS event bus retries a failing message, parks it, keeps it, and how an operator replays it under a grant.
 ---
 
-The dead-letter queue exists on the NATS event bus only. Kafka deployments keep their own retention and replay tools, and `warmblyctl events` refuses to run against them. A consumer opts in; the tracking-events consumer does today. A consumer that has not opted in keeps its one-second retry and never parks anything.
+The dead-letter queue described here, with its grants and `warmblyctl events`, exists on the NATS event bus only. `warmblyctl events` refuses to run against Kafka. A consumer opts in; the tracking-events consumer does today. A consumer that has not opted in keeps its one-second retry and never parks anything.
+
+## Kafka
+
+A Kafka subscription that opts in parks a record after eight failed handler attempts (the policy's `MaxAttempts`, spaced from 100 ms up to 5 s), in the dead-letter topic `<topic>.dlq` (created on first use). The record's key and payload are the original, byte for byte. Headers carry where it came from and why it was parked: `Warmbly-Origin-Topic`, `Warmbly-Origin-Partition`, `Warmbly-Origin-Offset`, `Warmbly-Origin-Timestamp`, `Warmbly-Origin-Consumer` (the consumer group), `Warmbly-DLQ-Attempts`, `Warmbly-DLQ-Failed-At`, `Warmbly-DLQ-Error` (capped at 300 characters) and `Warmbly-DLQ-Id`. The id is derived from group, topic, partition and offset, so a record parked twice is recognisably one record.
+
+The offset is stored only after the broker confirms the dead-letter write. If that write fails, nothing is stored, the subscription reopens at the same record and parks it again, so a poison record never wedges its partition and is never skipped unrecorded. A subscription that has not opted in keeps the earlier behaviour: an exhausted record is replayed, never skipped.
+
+There is no grant or replay command for Kafka. To recover a parked record, read it from `<topic>.dlq` and produce its key and payload to the topic named in `Warmbly-Origin-Topic`; the consumer's event keys make a repeat of an event that was in fact handled a no-op. The dead-letter topic follows the cluster's retention, so read it before that expires. Watch it with the topic's depth and the consumer's error log line `record parked in the dead-letter topic`.
 
 ## Retry and parking
 

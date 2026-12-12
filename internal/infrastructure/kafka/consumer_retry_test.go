@@ -144,3 +144,93 @@ func TestConsumerPersistentFailureReturnsForReplayWithoutStoring(t *testing.T) {
 		t.Fatalf("err=%v calls=%d reads=%d stored=%v", err, calls, c.reads, c.stored)
 	}
 }
+
+// A record that exhausts its retries is parked and its offset stored, so the next record is read.
+func TestConsumerParksAnExhaustedRecordAndMovesOn(t *testing.T) {
+	poison := &ckf.Message{TopicPartition: ckf.TopicPartition{Partition: 0, Offset: 10}}
+	next := &ckf.Message{TopicPartition: ckf.TopicPartition{Partition: 0, Offset: 11}}
+	c := &orderedConsumer{queue: []*ckf.Message{poison, next}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cons := &Consumer{c: c}
+	var parked []ckf.Offset
+	var parkedAttempts int
+	cons.SetDeadLetter(3, func(_ context.Context, m *ckf.Message, attempts int, _ error) error {
+		parked = append(parked, m.TopicPartition.Offset)
+		parkedAttempts = attempts
+		return nil
+	})
+	poisonCalls := 0
+	err := cons.Consume(ctx, func(m *ckf.Message) error {
+		if m == poison {
+			poisonCalls++
+			return errors.New("cannot decode")
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || poisonCalls != 3 || parkedAttempts != 3 ||
+		len(parked) != 1 || parked[0] != 10 || len(c.stored) != 2 || c.stored[0] != 10 || c.stored[1] != 11 {
+		t.Fatalf("err=%v calls=%d parked=%v stored=%v", err, poisonCalls, parked, c.stored)
+	}
+}
+
+// If the park fails the record is not resolved: no offset is stored and the consumer returns, so the
+// subscription reopens at the same record. A new consumer (a restart) that can park then parks it once.
+func TestConsumerReplaysARecordItCouldNotParkAfterARestart(t *testing.T) {
+	poison := &ckf.Message{TopicPartition: ckf.TopicPartition{Partition: 0, Offset: 10}}
+	fail := errors.New("dlq broker unavailable")
+
+	c1 := &orderedConsumer{queue: []*ckf.Message{poison}}
+	first := &Consumer{c: c1}
+	first.SetDeadLetter(2, func(context.Context, *ckf.Message, int, error) error { return fail })
+	err := first.Consume(t.Context(), func(*ckf.Message) error { return errors.New("cannot decode") })
+	if !errors.Is(err, fail) || len(c1.stored) != 0 {
+		t.Fatalf("an unparked record was resolved: err=%v stored=%v", err, c1.stored)
+	}
+
+	c2 := &orderedConsumer{queue: []*ckf.Message{poison}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	second := &Consumer{c: c2}
+	parks := 0
+	second.SetDeadLetter(2, func(context.Context, *ckf.Message, int, error) error { parks++; cancel(); return nil })
+	err = second.Consume(ctx, func(*ckf.Message) error { return errors.New("cannot decode") })
+	if !errors.Is(err, context.Canceled) || parks != 1 || len(c2.stored) != 1 || c2.stored[0] != 10 {
+		t.Fatalf("err=%v parks=%d stored=%v", err, parks, c2.stored)
+	}
+}
+
+// A record that succeeds on a retry is never parked.
+func TestConsumerDoesNotParkARecordThatRecovers(t *testing.T) {
+	m := &ckf.Message{TopicPartition: ckf.TopicPartition{Offset: 5}}
+	c := &orderedConsumer{queue: []*ckf.Message{m}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cons := &Consumer{c: c}
+	cons.SetDeadLetter(4, func(context.Context, *ckf.Message, int, error) error {
+		t.Fatal("parked a recoverable record")
+		return nil
+	})
+	calls := 0
+	_ = cons.Consume(ctx, func(*ckf.Message) error {
+		calls++
+		if calls < 3 {
+			return errors.New("transient")
+		}
+		cancel()
+		return nil
+	})
+	if calls != 3 || len(c.stored) != 1 {
+		t.Fatalf("calls=%d stored=%v", calls, c.stored)
+	}
+}
+
+// Without a dead-letter policy nothing changes: the exhausted record is never skipped.
+func TestConsumerWithoutDeadLetterStillNeverSkipsAnExhaustedRecord(t *testing.T) {
+	c := &orderedConsumer{queue: []*ckf.Message{{}}}
+	err := (&Consumer{c: c, retryLimit: 2}).Consume(t.Context(), func(*ckf.Message) error { return errors.New("still failing") })
+	if err == nil || len(c.stored) != 0 {
+		t.Fatalf("err=%v stored=%v", err, c.stored)
+	}
+}
