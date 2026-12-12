@@ -9,6 +9,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // RecordInboundBounce turns a permanent NDR the worker parsed into a bounce
@@ -44,25 +45,14 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 		return nil
 	}
 
-	// The NDR should have landed in the same mailbox that sent it; if it didn't
-	// resolve to this account, don't attribute a cross-account bounce.
-	if task.EmailAccountID != emailAccountID {
-		return nil
-	}
 	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "bounce", emailAccountID, originalMessageID); xerr != nil || ambiguous {
 		return xerr
 	}
 
-	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
-	if aerr != nil && aerr.Code != errx.NotFound {
-		// Technical read failure; the mailbox may well exist. Keep the NDR
-		// recoverable instead of treating it as a no-match.
+	account, aerr := s.reportAccount(ctx, "bounce", emailAccountID, task)
+	if account == nil {
+		// A refused or unattributable report, or a technical failure to redeliver.
 		return aerr
-	}
-	if account == nil || account.OrganizationID == nil {
-		// The sending mailbox is gone (NotFound) or has no organization; there
-		// is nothing to attribute to, and a retry cannot change that.
-		return nil
 	}
 
 	req := &models.IngestDeliverabilityEventRequest{
@@ -141,24 +131,13 @@ func (s *service) RecordInboundComplaint(ctx context.Context, emailAccountID uui
 	if task.TaskType == models.TaskTypeWarmup {
 		return nil
 	}
-	if task.EmailAccountID != emailAccountID {
-		// The report should reach the mailbox that sent it; do not attribute a
-		// complaint across accounts.
-		return nil
-	}
 	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "complaint", emailAccountID, originalMessageID); xerr != nil || ambiguous {
 		return xerr
 	}
 
-	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
-	if aerr != nil && aerr.Code != errx.NotFound {
-		// Technical read failure; keep the report recoverable.
+	account, aerr := s.reportAccount(ctx, "complaint", emailAccountID, task)
+	if account == nil {
 		return aerr
-	}
-	if account == nil || account.OrganizationID == nil {
-		// The sending mailbox is gone or has no organization; nothing to
-		// attribute to, and a retry cannot change that.
-		return nil
 	}
 
 	if provider == "" {
@@ -273,4 +252,35 @@ func (s *service) messageIDAmbiguous(ctx context.Context, kind string, accountID
 			Msg("report names a Message-ID carried by more than one mailbox; not attributed")
 	}
 	return spans, nil
+}
+
+// reportAccount resolves the mailbox a report is filed under. A report that reached a mailbox other than the one that
+// sent the mail is accepted only when both mailboxes belong to one organization. A nil account with a nil error is a
+// refusal or an unattributable report that a retry cannot change; a technical failure is returned so the report is redelivered.
+func (s *service) reportAccount(ctx context.Context, kind string, receivedBy uuid.UUID, task *repository.Task) (*models.Email, *errx.Error) {
+	account, aerr := s.emailRepo.GetByID(ctx, receivedBy)
+	if aerr != nil && aerr.Code != errx.NotFound {
+		return nil, aerr
+	}
+	if account == nil || account.OrganizationID == nil {
+		countReportOutcome(kind, reportReceiverGone, receivedBy)
+		return nil, nil
+	}
+	if task.EmailAccountID == receivedBy {
+		return account, nil
+	}
+	sender, serr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+	if serr != nil && serr.Code != errx.NotFound {
+		return nil, serr
+	}
+	switch {
+	case sender == nil || sender.OrganizationID == nil:
+		countReportOutcome(kind, reportSenderGone, receivedBy)
+		return nil, nil
+	case *sender.OrganizationID != *account.OrganizationID:
+		countReportOutcome(kind, reportCrossOrganization, receivedBy)
+		return nil, nil
+	}
+	countReportOutcome(kind, reportCrossMailbox, receivedBy)
+	return account, nil
 }
