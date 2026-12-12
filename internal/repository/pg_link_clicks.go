@@ -33,6 +33,12 @@ type LinkClick struct {
 	// AnnouncePending marks a person's click whose effects wait for the
 	// burst window; the row is the durable record of that work.
 	AnnouncePending bool
+	// EventKey is the tracking event's identity (see consumer.trackingEventKey).
+	// Inserting the same (task, key) again keeps the first row: Insert then
+	// loads that row's id, label and announcement state into the struct and
+	// sets Duplicate. Empty keeps the old always-insert behaviour.
+	EventKey  string
+	Duplicate bool
 }
 
 // Machine-click reasons stored in email_link_clicks.machine_reason.
@@ -103,18 +109,28 @@ func (r *linkClickRepository) Insert(ctx context.Context, c *LinkClick) error {
 			(id, tracked_link_id, task_id, campaign_id, contact_id, sequence_id,
 			 destination, label, user_agent, ip_hash, machine, machine_reason, clicked_at,
 			 client, device_type, os, browser, browser_version, country_code, region, city,
-			 client_type, device_hidden, announce_pending)
+			 client_type, device_hidden, announce_pending, event_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		        $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		        $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, NULLIF($25, ''))
+		ON CONFLICT DO NOTHING
 	`
-	_, err := r.db.Exec(ctx, query,
+	tag, err := r.db.Exec(ctx, query,
 		c.ID, c.TrackedLinkID, c.TaskID, c.CampaignID, c.ContactID, c.SequenceID,
 		c.Destination, c.Label, c.UserAgent, c.IPHash, c.Machine, c.MachineReason, c.ClickedAt,
 		c.Origin.Client, c.Origin.DeviceType, c.Origin.OS, c.Origin.Browser, c.Origin.BrowserVersion,
 		c.Origin.CountryCode, c.Origin.Region, c.Origin.City,
-		c.Origin.ClientType, c.Origin.DeviceHidden, c.AnnouncePending,
+		c.Origin.ClientType, c.Origin.DeviceHidden, c.AnnouncePending, c.EventKey,
 	)
-	return err
+	if err != nil || c.EventKey == "" || tag.RowsAffected() > 0 {
+		return err
+	}
+	// The event was logged before. Hand back that row, not the one just proposed:
+	// a burst may have relabelled it, and its announcement may be done.
+	c.Duplicate = true
+	return r.db.QueryRow(ctx, `
+		SELECT id, machine, machine_reason, announce_pending
+		FROM email_link_clicks WHERE task_id = $1 AND event_key = $2`, c.TaskID, c.EventKey,
+	).Scan(&c.ID, &c.Machine, &c.MachineReason, &c.AnnouncePending)
 }
 
 // announceLease is how long one attempt at a click's effects may take before

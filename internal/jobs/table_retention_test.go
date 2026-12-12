@@ -37,6 +37,12 @@ func (f *fakeTableRetention) PruneWorkerHealthSamples(_ context.Context, b time.
 func (f *fakeTableRetention) PruneDeliveredSendResultEffects(_ context.Context, b time.Time) (int64, error) {
 	return f.record("send_result_effects", b)
 }
+func (f *fakeTableRetention) PruneWebhookEventClaims(_ context.Context, b time.Time) (int64, error) {
+	return f.record("webhook_event_claims", b)
+}
+func (f *fakeTableRetention) PruneInstantFireRuns(_ context.Context, b time.Time) (int64, error) {
+	return f.record("instant_fire_runs", b)
+}
 
 type fixedRetention instancesettings.Retention
 
@@ -52,12 +58,13 @@ func TestTableRetentionReadsWindowsAndSurvivesAFailingTable(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failing table was not reported")
 	}
-	if len(store.before) != 5 {
-		t.Fatalf("pruned %d tables, want all five despite the failure: %v", len(store.before), store.before)
+	if len(store.before) != 7 {
+		t.Fatalf("pruned %d tables, want all seven despite the failure: %v", len(store.before), store.before)
 	}
 	for table, days := range map[string]int{
 		"campaign_logs": 10, "webhook_deliveries": 20,
 		"worker_health_samples": workerHealthSampleKeepDays, "send_result_effects": sendResultEffectKeepDays,
+		"instant_fire_runs": instantFireRunKeepDays, "webhook_event_claims": webhookEventClaimKeepDays,
 	} {
 		age := time.Since(store.before[table])
 		if want := time.Duration(days) * 24 * time.Hour; age < want-2*time.Hour || age > want+2*time.Hour {
@@ -67,6 +74,28 @@ func TestTableRetentionReadsWindowsAndSurvivesAFailingTable(t *testing.T) {
 }
 
 // An instance that never chose a feed window keeps its feeds; only bookkeeping is pruned.
+// A webhook delivery is kept at least as long as the bus can replay the event behind it; 0 still keeps them all.
+func TestTableRetentionNeverPrunesWebhookDeliveriesInsideTheReplayHorizon(t *testing.T) {
+	for days, want := range map[int]int{0: 0, 1: 8, 7: 8, 8: 8, 30: 30} {
+		store := &fakeTableRetention{before: map[string]time.Time{}}
+		windows := instancesettings.DefaultRetention()
+		windows.WebhookDeliveryDays = days
+		if err := NewTableRetentionJob(store, fixedRetention(windows)).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got, pruned := store.before["webhook_deliveries"]
+		if want == 0 {
+			if pruned {
+				t.Errorf("window %d pruned deliveries", days)
+			}
+			continue
+		}
+		if age := time.Since(got); age < time.Duration(want)*24*time.Hour-2*time.Hour || age > time.Duration(want)*24*time.Hour+2*time.Hour {
+			t.Errorf("window %d pruned before %v ago, want %d days", days, age, want)
+		}
+	}
+}
+
 func TestTableRetentionKeepsFeedsByDefault(t *testing.T) {
 	store := &fakeTableRetention{before: map[string]time.Time{}}
 	if err := NewTableRetentionJob(store, fixedRetention(instancesettings.DefaultRetention())).Run(context.Background()); err != nil {
@@ -77,7 +106,7 @@ func TestTableRetentionKeepsFeedsByDefault(t *testing.T) {
 			t.Errorf("%s was pruned with no window set", feed)
 		}
 	}
-	if len(store.before) != 2 {
-		t.Fatalf("pruned %v, want only the worker health samples and delivered effects", store.before)
+	if len(store.before) != 4 {
+		t.Fatalf("pruned %v, want only the worker health samples, delivered effects, closed instant fires and old claims", store.before)
 	}
 }

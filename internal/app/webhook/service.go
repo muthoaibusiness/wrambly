@@ -229,14 +229,43 @@ func (s *service) throttled(ctx context.Context, orgID uuid.UUID, eventType mode
 	return false
 }
 
+// eventClaimTTL is how long the Redis copy of a claim lives, past the dead-letter retention.
+const eventClaimTTL = 30 * 24 * time.Hour
+
+// claimEvent reports whether this is the first dispatch of a durable event id. The claim is a Postgres row, so it
+// holds across a restart, concurrent processes and a cache outage; a failure to write it is returned, because
+// guessing would either lose the sinks' event or repeat it.
+func (s *service) claimEvent(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
+	first, err := s.repo.ClaimWebhookEvent(ctx, orgID, id)
+	if err != nil {
+		return false, err
+	}
+	// shortcut: the previous release claims in Redis only. Keep writing and honouring that claim until it has
+	// drained, then drop it. Redis being down changes nothing: Postgres decides.
+	if s.cache != nil {
+		if ok, rerr := s.cache.SetNX(ctx, "wh:evt:"+id.String(), 1, eventClaimTTL).Result(); rerr == nil && !ok {
+			first = false
+		}
+	}
+	return first, nil
+}
+
 func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error) {
 	eventID := uuid.New()
+	firstSight := true
 	if durableID := repository.SendResultEffectEventID(ctx); durableID != uuid.Nil {
 		eventID = durableID
+		var err error
+		if firstSight, err = s.claimEvent(ctx, orgID, durableID); err != nil {
+			return eventID, fmt.Errorf("claim webhook event: %w", err)
+		}
 	}
 
-	for _, sink := range s.recordSinks {
-		sink(ctx, orgID, eventType, data)
+	// A repeat of a durable event reaches the sinks once: they write to systems we cannot de-duplicate.
+	if firstSight {
+		for _, sink := range s.recordSinks {
+			sink(ctx, orgID, eventType, data)
+		}
 	}
 
 	// Global per-org, per-event-type fan-out throttle. Stops a per-contact
@@ -249,7 +278,7 @@ func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType model
 
 	// Fan the event to non-webhook subscribers (integration actions) first,
 	// independently of whether any webhook endpoint is configured.
-	if s.sink != nil {
+	if s.sink != nil && firstSight {
 		s.sink(ctx, orgID, eventType, stampAutomationDepth(ctx, data))
 	}
 

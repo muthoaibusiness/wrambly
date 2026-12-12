@@ -115,6 +115,11 @@ func (pr *Producer) Produce(topic string, key, value []byte) error {
 
 // ProduceConfirmed waits for broker delivery, not merely local queue admission.
 func (pr *Producer) ProduceConfirmed(ctx context.Context, topic string, key, value []byte) error {
+	return pr.ProduceConfirmedWithHeaders(ctx, topic, key, value, nil)
+}
+
+// ProduceConfirmedWithHeaders is ProduceConfirmed carrying record headers.
+func (pr *Producer) ProduceConfirmedWithHeaders(ctx context.Context, topic string, key, value []byte, headers []ckf.Header) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -128,6 +133,7 @@ func (pr *Producer) ProduceConfirmed(ctx context.Context, topic string, key, val
 		TopicPartition: ckf.TopicPartition{Topic: &topic, Partition: ckf.PartitionAny},
 		Key:            key,
 		Value:          value,
+		Headers:        headers,
 		Timestamp:      time.Now(),
 	}, report)
 	pr.mu.Unlock()

@@ -666,3 +666,13 @@ type WebhookPayload struct {
 	CreatedAt      time.Time        `json:"created_at"`
 	Data           any              `json:"data"`
 }
+
+// webhookEventNamespace seeds StableWebhookEventID. It never changes: an id derived under another one would not match
+// the id an earlier delivery of the same event carried.
+var webhookEventNamespace = uuid.MustParse("b6f1d0a2-7c3e-4f58-9a1b-2d4e6f8a0c13")
+
+// StableWebhookEventID is the id of a webhook event named by key, the same on every delivery of that business event,
+// so a redelivered bus event reaches endpoints and sinks once. key must identify the occurrence, not the attempt.
+func StableWebhookEventID(orgID uuid.UUID, eventType WebhookEventType, key string) uuid.UUID {
+	return uuid.NewSHA1(webhookEventNamespace, []byte(orgID.String()+"|"+string(eventType)+"|"+key))
+}

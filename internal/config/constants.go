@@ -274,6 +274,10 @@ const (
 	// it must stay well clear of a slow provider handshake.
 	CampaignSendReclaimAfterMinutes = 30
 
+	// InstantFireLeaseMinutes is how long a claimed instant fire may stay accepted or running before it is
+	// closed as failed. It is far above the fire's own deadline, so only a crashed process leaves one that old.
+	InstantFireLeaseMinutes = 15
+
 	// CampaignThreadParentRecheckSeconds is how soon a step replying in a thread
 	// looks again while the email it answers has no confirmed outcome.
 	CampaignThreadParentRecheckSeconds = 120
@@ -388,6 +392,16 @@ const (
 	// progress row outlives them, so counts and routing never change.
 	// Operator-editable under Instance settings.
 	EngagementEventRetentionDaysDefault = 365
+
+	// EngagementEventRetentionFloorDays keeps a log row at least as long as the
+	// event bus can still replay the event that wrote it (the default stream
+	// keeps a message for 7 days), so a replay never re-creates a pruned row.
+	EngagementEventRetentionFloorDays = 8
+
+	// WebhookDeliveryRetentionFloorDays keeps a settled delivery as long as the
+	// event that made it can be replayed, so a replay finds it instead of
+	// sending the customer the same webhook again. 0 (keep all) is unaffected.
+	WebhookDeliveryRetentionFloorDays = EngagementEventRetentionFloorDays
 
 	// AuditLogRetentionDaysDefault is how long the audit trail is kept. The
 	// trail carries IP addresses, user agents and change payloads, so this

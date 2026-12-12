@@ -15,7 +15,7 @@ use std::time::Duration;
 use crate::abuse::{is_prefetch, is_scanner, RateLimiter};
 use crate::asndb::AsnDb;
 use crate::config::Config;
-use crate::events::TrackingEvent;
+use crate::events::{new_event_id, TrackingEvent};
 use crate::hits::{ForwardedHit, HitForwarder, HitPayload, Outcome};
 use crate::links::{LinkResolver, Resolution};
 use crate::producer::Producer;
@@ -223,9 +223,11 @@ pub async fn track_open(
 
     // Publish event asynchronously (fire and forget)
     let producer = state.producer.clone();
+    let event_id = new_event_id();
     tokio::spawn(async move {
         producer
             .publish(TrackingEvent {
+                event_id,
                 event_type: "EMAIL_OPENED".to_string(),
                 task_id,
                 original_url: None,
@@ -425,9 +427,11 @@ pub async fn track_click(
     let producer = state.producer.clone();
     let destination = link.destination.clone();
     let ticket = link_id.clone();
+    let event_id = new_event_id();
     tokio::spawn(async move {
         producer
             .publish(TrackingEvent {
+                event_id,
                 event_type: "EMAIL_CLICKED".to_string(),
                 task_id: link.task_id,
                 original_url: Some(destination),

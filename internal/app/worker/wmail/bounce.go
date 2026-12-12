@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/warmbly/warmbly/internal/client/msgraph"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/arf"
@@ -76,6 +77,46 @@ func (w *WMail) bounceReport(ctx context.Context, msg *models.EmailMessageData) 
 		FailedRecipient:   report.FailedRecipient,
 		Reason:            report.Reason(msg.Subject),
 	}, nil
+}
+
+// deferralReport builds INBOUND_DEFERRAL when a synced message is a delay notice for one of our sends: a
+// delivery-status notice that is not permanent and says the receiving server is still retrying. It is off
+// unless NDR_DEFERRAL_EVENTS is set, and best-effort: a notice that does not parse to an original Message-ID,
+// or a Graph message whose rendered body does not carry the notice, reports nothing. Losing one costs a note on
+// the send, never a decision about the address.
+func (w *WMail) deferralReport(msg *models.EmailMessageData) *models.JobEventInboundDeferral {
+	if !config.NDRDeferralEventsEnabled() {
+		return nil
+	}
+	from := strings.Join(msg.From, " ")
+	if !dsn.Detect(from, msg.Subject, headerFlagValue(msg.Flags, "Content-Type")) {
+		return nil
+	}
+	body := msg.BodyPlain + "\n" + msg.BodyHTML
+	report := dsn.Parse(body)
+	if report.Permanent || !dsn.IsTransientNotice(msg.Subject, body) {
+		return nil
+	}
+	originalID := report.OriginalMessageID
+	if originalID == "" && len(msg.InReplyTo) > 0 {
+		originalID = msg.InReplyTo[len(msg.InReplyTo)-1]
+	}
+	originalID = strings.Trim(originalID, "<>")
+	if originalID == "" {
+		return nil
+	}
+	notice := strings.Trim(msg.MessageID, "<>")
+	if notice == "" {
+		notice = report.Status + "@" + msg.Date.UTC().Format(time.RFC3339)
+	}
+	return &models.JobEventInboundDeferral{
+		UserID:            w.UserID,
+		EmailID:           w.ID,
+		OriginalMessageID: originalID,
+		FailedRecipient:   report.FailedRecipient,
+		Reason:            report.Reason(msg.Subject),
+		NoticeID:          notice,
+	}
 }
 
 // headerFlagValue reads a "Header:value" pseudo-flag out of the flag slice (the

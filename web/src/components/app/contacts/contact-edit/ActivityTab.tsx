@@ -1177,7 +1177,7 @@ function detailsFor(e: ContactTimelineEvent): [string, React.ReactNode][] {
     add("Label", e.category_title);
     add("Intent", e.intent);
     if (e.type === "deliverability" || e.type === "suppressed") {
-        add("Type", e.source);
+        add("Type", e.source === "deferral" ? "Delayed, the server is retrying" : e.source);
         if (e.bounce_cause && BOUNCE_CAUSE_LABEL[e.bounce_cause]) {
             add(
                 "Cause",
@@ -1626,6 +1626,8 @@ function visualFor(e: ContactTimelineEvent): {
         case "email_bounced":
             return { Icon: MailWarningIcon, label: "Bounced" };
         case "deliverability":
+            // A delay notice: the receiving server is still retrying, so this is not a failure.
+            if (e.source === "deferral") return { Icon: ClockIcon, label: "Delivery delayed" };
             return { Icon: AlertOctagonIcon, label: "Deliverability event" };
         case "suppressed":
             return { Icon: BanIcon, label: "Suppressed" };

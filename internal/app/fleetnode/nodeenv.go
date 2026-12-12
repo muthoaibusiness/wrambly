@@ -75,6 +75,7 @@ var NodeEnvKeys = []string{
 	"POSTHOG_ERROR_TRACKING",
 	"SENTRY_DSN",
 	"IMAP_IDLE",
+	"NDR_DEFERRAL_EVENTS",
 }
 
 // consumerEnvKeys reach a consumer and never a worker. A consumer runs the

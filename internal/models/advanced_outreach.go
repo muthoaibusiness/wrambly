@@ -648,6 +648,9 @@ const (
 	DeliverabilityEventOpen        DeliverabilityEventType = "open"
 	DeliverabilityEventClick       DeliverabilityEventType = "click"
 	DeliverabilityEventReply       DeliverabilityEventType = "reply"
+	// DeliverabilityEventDeferral is a delay notice for a send the receiving server is still retrying. It is
+	// evidence only: it never suppresses, never counts as a bounce and never reaches a breaker.
+	DeliverabilityEventDeferral DeliverabilityEventType = "deferral"
 
 	// Suppression-only sources: never ingested as deliverability events, but
 	// they share the column so one list explains why every entry is there.
@@ -718,6 +721,9 @@ type IngestDeliverabilityEventRequest struct {
 	// AddressKept is set by ingestion when a bounce did not blame the address,
 	// so the lead stays in its campaign. Never read from a request body.
 	AddressKept bool `json:"-"`
+	// SuppressionBlocked is set by inbound attribution when the address a report names is not one the send went to, so
+	// the event is recorded but suppresses nobody. Never read from a request body.
+	SuppressionBlocked bool `json:"-"`
 }
 
 type SuppressedRecipient struct {

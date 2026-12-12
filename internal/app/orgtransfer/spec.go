@@ -1026,6 +1026,8 @@ var Tables = []Table{
 		// reference, which the importer blanks when send history stays behind.
 		Name: "email_link_clicks", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
+		// event_key names an event on the source instance's bus. It leaves no gap here, and a copy would collide with a row this instance logged itself.
+		ResetOnImport: []string{"event_key"},
 	},
 	{
 		// The per-event open log beside the click log: same keys, same
@@ -1033,6 +1035,8 @@ var Tables = []Table{
 		// instance, used only to group a step's opens.
 		Name: "email_opens", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
+		// Same as email_link_clicks: the key only means something on the instance that wrote it.
+		ResetOnImport: []string{"event_key"},
 	},
 
 	// ---------- delivery events ----------
@@ -1165,9 +1169,12 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"webhook_event_claims":             "Which webhook event ids this instance already sent to its sinks. Instance-local dedupe.",
+	"instant_fire_runs":                "Execution ledger of this instance's instant automation fires. It records what this instance's consumer did, and nothing on another instance can use it.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",
+	"store_graphkit_connect_attempts":  "One-click GraphKit connects an instance admin started on this instance, not workspace data; the verifier is sealed under this instance's key.",
 	"store_orders":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_domains":                    "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_mailboxes":                  "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",

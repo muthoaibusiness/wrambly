@@ -9,10 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ckf "github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/infrastructure/kafka"
 )
@@ -153,6 +157,9 @@ func (b *KafkaBus) subscribeOnce(ctx context.Context, topics []string, group str
 	if err != nil {
 		return fmt.Errorf("eventbus kafka: connect consumer: %w", err)
 	}
+	if p, ok := deadLetterPolicy(ctx); ok {
+		cons.SetDeadLetter(p.MaxAttempts, b.parkOnKafka(group))
+	}
 	if err := cons.SubscribeTopics(topics); err != nil {
 		cons.Close()
 		return fmt.Errorf("eventbus kafka: subscribe: %w", err)
@@ -268,3 +275,86 @@ func (b *KafkaBus) Producer() *kafka.Producer { return b.producer }
 
 // Compile-time interface check.
 var _ EventBus = (*KafkaBus)(nil)
+
+// Headers a Kafka dead letter carries beyond the shared ones. The key and payload are the original, untouched.
+const (
+	hdrOriginTopic     = "Warmbly-Origin-Topic"
+	hdrOriginPartition = "Warmbly-Origin-Partition"
+	hdrOriginOffset    = "Warmbly-Origin-Offset"
+	hdrOriginTimestamp = "Warmbly-Origin-Timestamp"
+)
+
+// kafkaDeadLetterSuffix names a topic's dead-letter topic.
+const kafkaDeadLetterSuffix = ".dlq"
+
+var kafkaParked atomic.Uint64
+
+// KafkaDeadLettered counts records this process parked since it started.
+func KafkaDeadLettered() uint64 { return kafkaParked.Load() }
+
+// kafkaDeadLetter is one record headed for the dead-letter topic.
+type kafkaDeadLetter struct {
+	Topic   string
+	Key     []byte
+	Value   []byte
+	Headers []ckf.Header
+}
+
+// buildKafkaDeadLetter keeps the original key and payload and records where the message came from, so a
+// replay can put it back. The id is derived from the source position: parking the same record twice (a
+// crash between the park and the offset store) writes two records a reader can tell are one.
+func buildKafkaDeadLetter(msg *ckf.Message, group string, attempts int, handlerErr error, now time.Time) (kafkaDeadLetter, bool) {
+	if msg == nil || msg.TopicPartition.Topic == nil || strings.HasSuffix(*msg.TopicPartition.Topic, kafkaDeadLetterSuffix) {
+		return kafkaDeadLetter{}, false
+	}
+	topic := *msg.TopicPartition.Topic
+	partition := strconv.Itoa(int(msg.TopicPartition.Partition))
+	offset := strconv.FormatInt(int64(msg.TopicPartition.Offset), 10)
+	failure := ""
+	if handlerErr != nil {
+		failure = handlerErr.Error()
+	}
+	if r := []rune(failure); len(r) > dlqErrorRunes {
+		failure = string(r[:dlqErrorRunes])
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte("kafka-dlq/"+group+"/"+topic+"/"+partition+"/"+offset))
+	h := func(k, v string) ckf.Header { return ckf.Header{Key: k, Value: []byte(v)} }
+	headers := []ckf.Header{
+		h(hdrDLQID, id.String()),
+		h(hdrOriginTopic, topic),
+		h(hdrOriginPartition, partition),
+		h(hdrOriginOffset, offset),
+		h(hdrOriginCons, group),
+		h(hdrAttempts, strconv.Itoa(attempts)),
+		h(hdrFailedAt, now.UTC().Format(time.RFC3339)),
+		h(hdrFailure, failure),
+	}
+	if !msg.Timestamp.IsZero() {
+		headers = append(headers, h(hdrOriginTimestamp, msg.Timestamp.UTC().Format(time.RFC3339)))
+	}
+	return kafkaDeadLetter{Topic: topic + kafkaDeadLetterSuffix, Key: msg.Key, Value: msg.Value, Headers: headers}, true
+}
+
+// parkOnKafka publishes an exhausted record to its dead-letter topic and returns once the broker confirmed
+// it. Any failure is returned, so the consumer stores no offset and the record is replayed.
+func (b *KafkaBus) parkOnKafka(group string) kafka.DeadLetterFunc {
+	return func(ctx context.Context, msg *ckf.Message, attempts int, handlerErr error) error {
+		dl, ok := buildKafkaDeadLetter(msg, group, attempts, handlerErr, time.Now())
+		if !ok {
+			return errors.New("eventbus kafka: record cannot be dead-lettered")
+		}
+		if err := b.ensureTopics(ctx, dl.Topic); err != nil {
+			return err
+		}
+		pctx, cancel := context.WithTimeout(ctx, handlerTimeout())
+		defer cancel()
+		if err := b.producer.ProduceConfirmedWithHeaders(pctx, dl.Topic, dl.Key, dl.Value, dl.Headers); err != nil {
+			return err
+		}
+		kafkaParked.Add(1)
+		log.Error().Str("topic", *msg.TopicPartition.Topic).Int32("partition", msg.TopicPartition.Partition).
+			Int64("offset", int64(msg.TopicPartition.Offset)).Str("dlq", dl.Topic).Int("attempts", attempts).
+			Msg("eventbus kafka: record parked in the dead-letter topic after repeated handler failures")
+		return nil
+	}
+}

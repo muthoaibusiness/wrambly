@@ -71,6 +71,9 @@ type Service interface {
 	// RecordInboundComplaint resolves an abuse feedback report (RFC 5965) back
 	// to the campaign send it names and records it as a complaint.
 	RecordInboundComplaint(ctx context.Context, emailAccountID uuid.UUID, originalMessageID, complainedRecipient, provider string) *errx.Error
+	// RecordInboundDeferral notes a delay notice on the send it is about. It is evidence only: it never
+	// suppresses, never counts as a bounce and never reaches a breaker.
+	RecordInboundDeferral(ctx context.Context, emailAccountID uuid.UUID, originalMessageID, failedRecipient, reason, noticeID string) *errx.Error
 
 	ShouldSuppressRecipient(ctx context.Context, organizationID uuid.UUID, recipient string) (bool, string, *errx.Error)
 	// Unsubscribe suppresses a contact in response to a List-Unsubscribe action
@@ -1983,17 +1986,18 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		payload["contact_id"] = contactID.String()
 	}
 	addTagVerdict(payload, tagged)
-	s.emit(ctx, *account.OrganizationID, models.WebhookEventCampaignReplyReceived, payload)
+	replyKey := replyEventKey(emailAccountID, msg.MessageID)
+	s.emitOnce(ctx, *account.OrganizationID, models.WebhookEventCampaignReplyReceived, payload, replyKey)
 	if !models.IsAutomatedIntent(intent) && s.answersWorkspaceSend(ctx, msg, *account.OrganizationID) {
 		inbox := maps.Clone(payload)
 		inbox["trigger"] = "inbox_reply"
-		s.emit(ctx, *account.OrganizationID, models.WebhookEventInboxReplyReceived, inbox)
+		s.emitOnce(ctx, *account.OrganizationID, models.WebhookEventInboxReplyReceived, inbox, replyKey)
 	}
 	if intent == models.ReplyIntentNegative {
 		// Negative/unsubscribe-leaning replies also fire the unsubscribe event
 		// only when we actually suppressed; otherwise the reply event is enough.
 		if strings.Contains(actionTaken, "suppressed_recipient") {
-			s.emit(ctx, *account.OrganizationID, models.WebhookEventCampaignUnsubscribed, payload)
+			s.emitOnce(ctx, *account.OrganizationID, models.WebhookEventCampaignUnsubscribed, payload, replyKey)
 		}
 	}
 
@@ -2255,6 +2259,10 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 			req.Metadata["bounce_cause_source"] = source
 		}
 	}
+	if req.SuppressionBlocked {
+		// The report names an address this send did not go to: it can say the lead's mail failed, never that an address is dead.
+		namesAddress = false
+	}
 	req.AddressKept = addressFine
 
 	if err := s.repo.CreateDeliverabilityEvent(ctx, &models.DeliverabilityEvent{
@@ -2337,7 +2345,7 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 				// the address; a full mailbox or a policy block is not.
 				if s.evidence != nil {
 					kind := "bounced_other"
-					if emailverify.NamesRecipient(req.Reason) {
+					if emailverify.NamesRecipient(req.Reason) && !req.SuppressionBlocked {
 						kind = "bounced_recipient"
 					}
 					// Both halves of the step come from the resolved task, so the
@@ -2406,12 +2414,12 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	}
 	switch eventType {
 	case models.DeliverabilityEventBounce:
-		s.emit(ctx, organizationID, models.WebhookEventCampaignEmailBounced, payload)
-		s.emit(ctx, organizationID, models.WebhookEventDeliverabilityBounce, payload)
+		s.emitOnce(ctx, organizationID, models.WebhookEventCampaignEmailBounced, payload, "deliv:"+idempotencyKey)
+		s.emitOnce(ctx, organizationID, models.WebhookEventDeliverabilityBounce, payload, "deliv:"+idempotencyKey)
 	case models.DeliverabilityEventComplaint:
-		s.emit(ctx, organizationID, models.WebhookEventDeliverabilityComplaint, payload)
+		s.emitOnce(ctx, organizationID, models.WebhookEventDeliverabilityComplaint, payload, "deliv:"+idempotencyKey)
 	case models.DeliverabilityEventUnsubscribe:
-		s.emit(ctx, organizationID, models.WebhookEventCampaignUnsubscribed, payload)
+		s.emitOnce(ctx, organizationID, models.WebhookEventCampaignUnsubscribed, payload, "deliv:"+idempotencyKey)
 	}
 
 	// In-app notification to the campaign owner for bounce/complaint (gated by
@@ -3334,3 +3342,12 @@ type AttachmentAware interface {
 
 // main attaches this by type assertion, which fails silently, so pin it here.
 var _ AttachmentAware = (*service)(nil)
+
+// replyEventKey names one reply in one mailbox. A reply with no Message-ID has none, so its events keep a fresh id.
+func replyEventKey(emailAccountID uuid.UUID, messageID string) string {
+	messageID = strings.Trim(strings.TrimSpace(messageID), "<>")
+	if messageID == "" {
+		return ""
+	}
+	return "reply:" + emailAccountID.String() + ":" + messageID
+}

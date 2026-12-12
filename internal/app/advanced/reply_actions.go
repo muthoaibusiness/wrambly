@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -110,15 +111,36 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 		return // already fired this kind for this step (or no progress row): no-op
 	}
 
+	// The fire is claimed: from here it is recorded as running and closed with how it ended, whatever ends it.
+	out := &fireOutcome{}
+	ctx = withFireOutcome(ctx, out)
+	ctx, cancel := context.WithTimeout(ctx, instantFireTimeout)
+	defer cancel()
+	closeRun := s.startFireRun(ctx, campaignID, contactID, currentStepID, eventKind, out)
+	defer func() {
+		r := recover()
+		if r != nil {
+			out.fail("panic", errFirePanic, false)
+		}
+		closeRun()
+		if r != nil {
+			panic(r)
+		}
+	}()
+
 	// Load the contact once for templating / activity records.
 	contact, xerr := s.contactRepo.GetByID(ctx, contactID)
 	if xerr != nil || contact == nil {
-		log.Warn().Str("campaign_id", campaignID.String()).Str("contact_id", contactID.String()).Str("event", eventKind).Msg("instant actions: contact load failed")
+		var cause error
+		if xerr != nil {
+			cause = xerr
+		}
+		fireLost(ctx, campaignID, contactID, eventKind, "contact_load", cause)
 		return
 	}
 	campaign, cmErr := s.campaignRepo.GetByID(ctx, campaignID)
 	if cmErr != nil || campaign == nil {
-		log.Warn().Str("campaign_id", campaignID.String()).Str("event", eventKind).Msg("instant actions: campaign load failed")
+		fireLost(ctx, campaignID, contactID, eventKind, "campaign_load", cmErr)
 		return
 	}
 
@@ -127,6 +149,10 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 	// or a "wait" (a wait means "not instant" — hand back to the scheduler).
 	stepID := *target
 	for hops := 0; hops < maxInstantChain; hops++ {
+		if err := ctx.Err(); err != nil {
+			fireLost(ctx, campaignID, contactID, eventKind, "timeout", err)
+			return
+		}
 		node, live := byID[stepID]
 		if !live {
 			return // deleted / dangling target ends the instant chain
@@ -137,7 +163,7 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 		var cfg models.ActionConfig
 		if len(node.Action) > 0 {
 			if uerr := json.Unmarshal(node.Action, &cfg); uerr != nil {
-				log.Warn().Err(uerr).Str("campaign_id", campaignID.String()).Str("step_id", node.ID.String()).Str("event", eventKind).Msg("instant actions: bad action json")
+				fireLost(ctx, campaignID, contactID, eventKind, "action_config", uerr)
 				return
 			}
 		}
@@ -155,6 +181,7 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 		}
 
 		s.executeInstantActionNode(ctx, campaign, contact, &cfg, eventKind)
+		out.ran()
 
 		// Stamp this action node as "sent" for the contact. The scheduler's
 		// FindRoutedPairs loop-guard (sentIDs) skips steps with sent_at set, so
@@ -165,6 +192,7 @@ func (s *service) fireInstantActions(ctx context.Context, campaignID, contactID,
 		// scheduler's own action-node bookkeeping (tasks.campaign_task).
 		if rerr := s.campaignProgressRepo.RecordEmailSent(ctx, campaignID, contactID, node.ID); rerr != nil {
 			log.Warn().Err(rerr).Str("campaign_id", campaignID.String()).Str("step_id", node.ID.String()).Str("event", eventKind).Msg("instant actions: failed to stamp action node sent")
+			out.fail("stamp", rerr, false)
 		}
 
 		// Advance to the next node in the chain by following this action node's
@@ -258,7 +286,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 		if _, xerr := s.contactRepo.Update(ctx, campaign.UserID, contact.ID.String(), *campaign.OrganizationID, &models.UpdateContact{
 			AddCategories: []string{cfg.CategoryID.String()},
 		}); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "remove_tag":
 		if cfg.CategoryID == nil || campaign.OrganizationID == nil {
@@ -267,7 +295,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 		if _, xerr := s.contactRepo.Update(ctx, campaign.UserID, contact.ID.String(), *campaign.OrganizationID, &models.UpdateContact{
 			RemoveCategories: []string{cfg.CategoryID.String()},
 		}); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "add_to_segment", "remove_from_segment":
 		if cfg.SegmentID == nil || campaign.OrganizationID == nil || s.segmentRepo == nil {
@@ -278,7 +306,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			mode = models.SegmentMemberExclude
 		}
 		if _, xerr := s.segmentRepo.SetMembers(ctx, *campaign.OrganizationID, *cfg.SegmentID, []uuid.UUID{contact.ID}, mode); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "label_email":
 		// Label the conversation the contact just replied on. The most recent
@@ -287,14 +315,14 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			return
 		}
 		if _, xerr := s.LabelLatestThreadForContact(ctx, *campaign.OrganizationID, contact.Email, cfg.LabelIDs); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "unsubscribe":
 		if campaign.OrganizationID == nil {
 			return
 		}
 		if xerr := s.Unsubscribe(ctx, *campaign.OrganizationID, campaign.ID, contact.ID); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "create_task":
 		if campaign.OrganizationID == nil {
@@ -329,7 +357,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			data.DueDate = &due
 		}
 		if _, xerr := s.CreateContactTask(ctx, *campaign.OrganizationID, owner, data); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "create_deal":
 		if campaign.OrganizationID == nil {
@@ -363,7 +391,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			AssignedTo: &owner,
 		}
 		if _, xerr := s.CreateContactDeal(ctx, *campaign.OrganizationID, owner, data); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "move_deal_stage":
 		if campaign.OrganizationID == nil {
@@ -373,7 +401,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			return
 		}
 		if _, xerr := s.MoveContactDealStage(ctx, *campaign.OrganizationID, contact.ID, *cfg.DealPipelineID, *cfg.DealStageID); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "run_automation":
 		// Mirror tasks.executeActionNode's run_automation case so an automation
@@ -405,7 +433,7 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 			data[key] = renderContactTemplate(kv.Value, contact)
 		}
 		if xerr := s.automationRunner.RunAutomationByID(ctx, *campaign.OrganizationID, *cfg.AutomationID, data); xerr != nil {
-			s.logActionErr(campaign, contact, cfg.Type, eventKind, xerr)
+			s.logActionErr(ctx, campaign, contact, cfg.Type, eventKind, xerr)
 		}
 	case "fire_event":
 		if campaign.OrganizationID == nil {
@@ -418,13 +446,24 @@ func (s *service) executeInstantActionNode(ctx context.Context, campaign *models
 	}
 }
 
-func (s *service) logActionErr(campaign *models.Campaign, contact *models.Contact, action, eventKind string, err error) {
-	log.Warn().
-		Str("campaign_id", campaign.ID.String()).
-		Str("contact_id", contact.ID.String()).
-		Str("action", action).
-		Str("trigger", eventKind).
-		Msg(fmt.Sprintf("instant action failed: %v", err))
+func (s *service) logActionErr(ctx context.Context, campaign *models.Campaign, contact *models.Contact, action, eventKind string, err error) {
+	instantFireLost(campaign.ID, contact.ID, eventKind, action, err)
+	fireOutcomeFrom(ctx).fail(action, err, true)
+}
+
+// instantFireLost reports a fire that was claimed and then did not complete. The claim
+// is deliberately never released (an action may already have run, and running it twice
+// is the worse failure), so the contact is not retried: this is where an operator sees
+// it. Ids only, no contact data.
+func instantFireLost(campaignID, contactID uuid.UUID, eventKind, stage string, err error) {
+	ev := log.Error().Str("campaign_id", campaignID.String()).Str("contact_id", contactID.String()).Str("trigger", eventKind).Str("stage", stage)
+	if err != nil {
+		ev = ev.Err(err)
+	}
+	ev.Msg("instant actions: claimed fire did not complete and will not be retried")
+	errs.CaptureMessage("instant actions: claimed fire did not complete",
+		errs.Tag("trigger", eventKind), errs.Tag("stage", stage),
+		errs.Extra("campaign_id", campaignID.String()), errs.Extra("contact_id", contactID.String()))
 }
 
 func contactDisplayName(contact *models.Contact) string {

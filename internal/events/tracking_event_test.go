@@ -22,7 +22,8 @@ func TestTrackingEventDecodesEveryFieldTheEdgeWrites(t *testing.T) {
 		"ip_hash": "deadbeef",
 		"client_ip": "203.0.113.0",
 		"scanner": "proofpoint",
-		"scanner_probable": true
+		"scanner_probable": true,
+		"event_id": "11111111-2222-4333-8444-555555555555"
 	}`)
 
 	var got TrackingEvent
@@ -40,6 +41,7 @@ func TestTrackingEventDecodesEveryFieldTheEdgeWrites(t *testing.T) {
 		"ip_hash":      got.IPHash,
 		"client_ip":    got.ClientIP,
 		"scanner":      got.Scanner,
+		"event_id":     got.EventID,
 	} {
 		if ptr == nil || *ptr == "" {
 			t.Errorf("%s decoded as nil or empty; the JSON name drifted", name)

@@ -19,7 +19,12 @@ func (r *MonitoringRepository) BrokerSources(bus eventbus.EventBus) []monitoring
 	}
 	return []monitoring.Source{
 		{ID: "backend_event_broker", Permission: models.AdminPermViewAnalytics, Collect: func(ctx context.Context, at time.Time) (models.MonitoringSource, error) {
-			return collect(ctx, at, []eventbus.DiagnosticScope{{ID: "worker_events", Group: "consumer-group", Topics: []string{kafka.TopicWorkerEvents}}}), nil
+			out := collect(ctx, at, []eventbus.DiagnosticScope{{ID: "worker_events", Group: "consumer-group", Topics: []string{kafka.TopicWorkerEvents}}})
+			// The dead-letter queue is broker state of the same source; a bus without one adds nothing.
+			if dl, ok := bus.(eventbus.DeadLetterDiagnostics); ok && out.Availability != models.MonitoringUnavailable {
+				out.Metrics = append(out.Metrics, dl.DeadLetterDiagnose(ctx, at).Metrics...)
+			}
+			return out, nil
 		}},
 		{ID: "worker_command_broker", Permission: models.AdminPermViewWorkers, Collect: func(ctx context.Context, at time.Time) (models.MonitoringSource, error) {
 			if r == nil || r.pool == nil {

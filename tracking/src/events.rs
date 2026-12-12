@@ -5,6 +5,11 @@ use serde::Serialize;
 /// arrives as JSON (NATS) or Avro (Kafka).
 #[derive(Debug, Serialize, Clone)]
 pub struct TrackingEvent {
+    /// One UUID per accepted request, minted before the first publish attempt
+    /// and carried unchanged through every retry, redelivery and replay. The
+    /// consumer keys its writes on it, so it must never be derived from
+    /// anything that can repeat between two real opens.
+    pub event_id: String,
     pub event_type: String,
     pub task_id: String,
     pub original_url: Option<String>,
@@ -44,6 +49,7 @@ mod tests {
     #[test]
     fn json_field_names_match_the_go_consumer() {
         let event = TrackingEvent {
+            event_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_string(),
             event_type: "EMAIL_OPENED".to_string(),
             task_id: "11111111-2222-3333-4444-555555555555".to_string(),
             original_url: None,
@@ -71,6 +77,7 @@ mod tests {
 
         let want = [
             "client_ip",
+            "event_id",
             "event_type",
             "ip_hash",
             "link_id",
@@ -86,8 +93,31 @@ mod tests {
             "tracking event JSON keys drifted from the Go side"
         );
         assert_eq!(value["event_type"], "EMAIL_OPENED");
+        assert_eq!(value["event_id"], "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
         // Nullable fields travel as null rather than being omitted, which is
         // what the Go pointer fields decode.
         assert!(value["original_url"].is_null());
+    }
+}
+
+/// A fresh event id. One call per accepted request, made before the publish is
+/// spawned so a retry of the same publish cannot mint a second one.
+pub fn new_event_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::new_event_id;
+
+    #[test]
+    fn event_ids_are_distinct_uuids() {
+        let a = new_event_id();
+        let b = new_event_id();
+        assert_ne!(a, b);
+        assert_eq!(
+            uuid::Uuid::parse_str(&a).expect("a uuid").get_version_num(),
+            4
+        );
     }
 }

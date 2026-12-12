@@ -50,6 +50,10 @@ for. Prefer parsing that over reasoning from the prose.
 | See what the database is busy with: connections by service, costliest queries, largest tables | `warmblyctl db load [--limit N] [--json]` |
 | Move secrets onto a new primary key | `warmblyctl keys reseal` (dry run), then `keys reseal --apply` |
 | Mint replacement keys and tokens | `warmblyctl keys generate [NAME...]` |
+| Count dead letters on the NATS bus | `warmblyctl events dlq [--json]` |
+| Authorize a bounded replay of dead letters (who, why, one consumer or one id, max records, ttl) | `warmblyctl events replay-grant --actor ... --reason ... --consumer ... [--max N] [--ttl 1h]` |
+| Replay them under that grant; `--dry-run` needs no grant | `warmblyctl events replay --actor ... --grant <id> --consumer ... [--limit N] [--dry-run]` |
+| List instant automation fires by state (a failed one is never retried) | `warmblyctl instant-actions list [--state failed] [--org ...] [--campaign ID] [--since 24h] [--json]` |
 
 ## Mechanics that bite
 

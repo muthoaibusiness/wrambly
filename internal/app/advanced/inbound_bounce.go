@@ -5,9 +5,11 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // RecordInboundBounce turns a permanent NDR the worker parsed into a bounce
@@ -43,22 +45,14 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 		return nil
 	}
 
-	// The NDR should have landed in the same mailbox that sent it; if it didn't
-	// resolve to this account, don't attribute a cross-account bounce.
-	if task.EmailAccountID != emailAccountID {
-		return nil
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "bounce", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
 	}
 
-	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
-	if aerr != nil && aerr.Code != errx.NotFound {
-		// Technical read failure; the mailbox may well exist. Keep the NDR
-		// recoverable instead of treating it as a no-match.
+	account, aerr := s.reportAccount(ctx, "bounce", emailAccountID, task)
+	if account == nil {
+		// A refused or unattributable report, or a technical failure to redeliver.
 		return aerr
-	}
-	if account == nil || account.OrganizationID == nil {
-		// The sending mailbox is gone (NotFound) or has no organization; there
-		// is nothing to attribute to, and a retry cannot change that.
-		return nil
 	}
 
 	req := &models.IngestDeliverabilityEventRequest{
@@ -78,6 +72,10 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 		// ingesting it half-attributed.
 		return errx.New(errx.Internal, "resolve campaign task for bounce: "+cerr.Error())
 	}
+	// A report is unauthenticated mail, so the address it names is never a
+	// suppression target on its own: only the contact this send went to, or a
+	// recorded copy recipient of it, can be suppressed.
+	req.SuppressionBlocked = true
 	if ct != nil {
 		req.CampaignID = ct.CampaignID
 		req.ContactID = ct.ContactID
@@ -88,17 +86,14 @@ func (s *service) RecordInboundBounce(ctx context.Context, emailAccountID uuid.U
 				// Technical read failure; the contact may well exist.
 				return conErr
 			case conErr == nil && contact != nil:
-				switch {
-				case req.RecipientEmail == "":
-					req.RecipientEmail = contact.Email
-				case ct.CampaignID != nil && !strings.EqualFold(mailhdr.Bare(req.RecipientEmail), strings.TrimSpace(contact.Email)):
-					if owner, isCopy := s.copyBounceOwner(ctx, *ct.CampaignID, *ct.ContactID, req.RecipientEmail); isCopy {
-						// A copy bounced, not the lead: the lead keeps its
-						// sequence, and the copy's own NDR is its own event.
-						req.ContactID = owner
-						req.IdempotencyKey += ":" + strings.ToLower(mailhdr.Bare(req.RecipientEmail))
+				target := resolveBounceTarget(req.RecipientEmail, contact.Email, *ct.ContactID, func(address string) (*uuid.UUID, bool) {
+					if ct.CampaignID == nil {
+						return ct.ContactID, false
 					}
-				}
+					return s.copyBounceOwner(ctx, *ct.CampaignID, *ct.ContactID, address)
+				})
+				req.RecipientEmail, req.ContactID, req.SuppressionBlocked = target.email, target.contactID, target.blocked
+				req.IdempotencyKey += target.keySuffix
 			}
 		}
 	}
@@ -136,21 +131,13 @@ func (s *service) RecordInboundComplaint(ctx context.Context, emailAccountID uui
 	if task.TaskType == models.TaskTypeWarmup {
 		return nil
 	}
-	if task.EmailAccountID != emailAccountID {
-		// The report should reach the mailbox that sent it; do not attribute a
-		// complaint across accounts.
-		return nil
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "complaint", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
 	}
 
-	account, aerr := s.emailRepo.GetByID(ctx, emailAccountID)
-	if aerr != nil && aerr.Code != errx.NotFound {
-		// Technical read failure; keep the report recoverable.
+	account, aerr := s.reportAccount(ctx, "complaint", emailAccountID, task)
+	if account == nil {
 		return aerr
-	}
-	if account == nil || account.OrganizationID == nil {
-		// The sending mailbox is gone or has no organization; nothing to
-		// attribute to, and a retry cannot change that.
-		return nil
 	}
 
 	if provider == "" {
@@ -223,4 +210,157 @@ func (s *service) copyBounceOwner(ctx context.Context, campaignID, leadID uuid.U
 		}
 	}
 	return &leadID, false
+}
+
+// bounceTarget is whose address a bounce is recorded against.
+type bounceTarget struct {
+	email     string
+	contactID *uuid.UUID
+	keySuffix string
+	// blocked records the event without suppressing anybody.
+	blocked bool
+}
+
+// resolveBounceTarget decides which address a bounce may act on. The report's failed recipient is only believed when it
+// is the contact the send went to or a recorded copy recipient of it; any other address, a forwarding hop or a forgery,
+// is recorded against the contact without suppressing anyone.
+func resolveBounceTarget(reported, contactEmail string, lead uuid.UUID, copyOwner func(address string) (*uuid.UUID, bool)) bounceTarget {
+	contactEmail = strings.TrimSpace(contactEmail)
+	if contactEmail == "" {
+		return bounceTarget{email: strings.TrimSpace(reported), blocked: true}
+	}
+	bare := mailhdr.Bare(reported)
+	if bare == "" || strings.EqualFold(bare, contactEmail) {
+		return bounceTarget{email: contactEmail, contactID: &lead}
+	}
+	if owner, isCopy := copyOwner(reported); isCopy {
+		// A copy bounced, not the lead: the lead keeps its sequence, and the copy's own NDR is its own event.
+		return bounceTarget{email: reported, contactID: owner, keySuffix: ":" + strings.ToLower(bare)}
+	}
+	return bounceTarget{email: contactEmail, contactID: &lead, blocked: true}
+}
+
+// messageIDAmbiguous refuses attribution by a Message-ID that tasks of more than one mailbox carry. A lookup failure
+// is returned so the report is redelivered rather than attributed on a guess.
+func (s *service) messageIDAmbiguous(ctx context.Context, kind string, accountID uuid.UUID, messageID string) (bool, *errx.Error) {
+	spans, err := s.taskRepo.MessageIDSpansAccounts(ctx, messageID)
+	if err != nil {
+		return false, errx.New(errx.Internal, "check message id uniqueness: "+err.Error())
+	}
+	if spans {
+		log.Warn().Str("report", kind).Str("email_account_id", accountID.String()).Str("message_id", messageID).
+			Msg("report names a Message-ID carried by more than one mailbox; not attributed")
+	}
+	return spans, nil
+}
+
+// reportAccount resolves the mailbox a report is filed under. A report that reached a mailbox other than the one that
+// sent the mail is accepted only when both mailboxes belong to one organization. A nil account with a nil error is a
+// refusal or an unattributable report that a retry cannot change; a technical failure is returned so the report is redelivered.
+func (s *service) reportAccount(ctx context.Context, kind string, receivedBy uuid.UUID, task *repository.Task) (*models.Email, *errx.Error) {
+	account, aerr := s.emailRepo.GetByID(ctx, receivedBy)
+	if aerr != nil && aerr.Code != errx.NotFound {
+		return nil, aerr
+	}
+	if account == nil || account.OrganizationID == nil {
+		countReportOutcome(kind, reportReceiverGone, receivedBy)
+		return nil, nil
+	}
+	if task.EmailAccountID == receivedBy {
+		return account, nil
+	}
+	sender, serr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+	if serr != nil && serr.Code != errx.NotFound {
+		return nil, serr
+	}
+	switch {
+	case sender == nil || sender.OrganizationID == nil:
+		countReportOutcome(kind, reportSenderGone, receivedBy)
+		return nil, nil
+	case *sender.OrganizationID != *account.OrganizationID:
+		countReportOutcome(kind, reportCrossOrganization, receivedBy)
+		return nil, nil
+	}
+	countReportOutcome(kind, reportCrossMailbox, receivedBy)
+	return account, nil
+}
+
+// RecordInboundDeferral records a delay notice the worker parsed as a deferral event on the send it is about, so
+// the contact's activity can say the mail is delayed rather than say nothing. It resolves the send, the mailbox
+// and the organization exactly as a bounce does, then writes one row and stops: no suppression, no campaign
+// progress, no breaker, no warmup health, no webhook. A later permanent bounce for the same send is a separate
+// event and supersedes it on read. The key names the notice, so a re-synced notice is one row and a second notice
+// from the server's next retry is another.
+func (s *service) RecordInboundDeferral(ctx context.Context, emailAccountID uuid.UUID, originalMessageID, failedRecipient, reason, noticeID string) *errx.Error {
+	originalMessageID = strings.Trim(strings.TrimSpace(originalMessageID), "<>")
+	noticeID = strings.TrimSpace(noticeID)
+	if originalMessageID == "" || noticeID == "" {
+		return nil
+	}
+	task, err := s.taskRepo.GetTaskByMessageID(ctx, originalMessageID)
+	if err != nil {
+		return errx.New(errx.Internal, "resolve deferral task by message id: "+err.Error())
+	}
+	if task == nil || task.TaskType == models.TaskTypeWarmup {
+		return nil
+	}
+	if ambiguous, xerr := s.messageIDAmbiguous(ctx, "deferral", emailAccountID, originalMessageID); xerr != nil || ambiguous {
+		return xerr
+	}
+	account, aerr := s.reportAccount(ctx, "deferral", emailAccountID, task)
+	if account == nil {
+		return aerr
+	}
+	ct, cerr := s.taskRepo.GetCampaignTask(ctx, task.ID)
+	if cerr != nil {
+		return errx.New(errx.Internal, "resolve campaign task for deferral: "+cerr.Error())
+	}
+	if ct == nil {
+		return nil // not a campaign send: there is no contact whose activity could carry it
+	}
+	req := &models.IngestDeliverabilityEventRequest{
+		EventType:      models.DeliverabilityEventDeferral,
+		Provider:       "inbound_ndr",
+		TaskID:         &task.ID,
+		CampaignID:     ct.CampaignID,
+		ContactID:      ct.ContactID,
+		RecipientEmail: failedRecipient,
+		Reason:         reason,
+		IdempotencyKey: "ndr-defer:" + originalMessageID + ":" + noticeID,
+	}
+	// A notice is unauthenticated mail: the address it names is shown only when it is the contact's own.
+	if ct.ContactID != nil {
+		contact, conErr := s.contactRepo.GetByID(ctx, *ct.ContactID)
+		switch {
+		case conErr != nil && conErr.Code != errx.NotFound:
+			return conErr
+		case conErr == nil && contact != nil:
+			req.RecipientEmail = contact.Email
+		}
+	}
+	if req.RecipientEmail == "" {
+		return nil
+	}
+	// A task, campaign or contact outside the mailbox's organization is refused, never stored.
+	if xerr := s.verifyEventOwnership(ctx, *account.OrganizationID, req); xerr != nil {
+		if xerr.Code == errx.NotFound {
+			countReportOutcome("deferral", reportCrossOrganization, emailAccountID)
+			return nil
+		}
+		return xerr
+	}
+	if cerr := s.repo.CreateDeliverabilityEvent(ctx, &models.DeliverabilityEvent{
+		OrganizationID: *account.OrganizationID,
+		CampaignID:     req.CampaignID,
+		TaskID:         req.TaskID,
+		ContactID:      req.ContactID,
+		EventType:      models.DeliverabilityEventDeferral,
+		Provider:       req.Provider,
+		RecipientEmail: req.RecipientEmail,
+		Reason:         req.Reason,
+		IdempotencyKey: req.IdempotencyKey,
+	}); cerr != nil {
+		return toErrx(cerr)
+	}
+	return nil
 }

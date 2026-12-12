@@ -19,6 +19,7 @@ var emitCalls = map[string]bool{
 	"EmitCampaignEvent": true,
 	"emitMailboxEvent":  true,
 	"announce":          true,
+	"emitOnce":          true,
 }
 
 // TestCatalogEventsAreEmitted holds the catalog to the code: every event a

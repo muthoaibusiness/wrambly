@@ -36,10 +36,13 @@ const (
 	JobEventTypeNewEmail         JobEventType = "NEW_EMAIL"
 	JobEventTypeInboundBounce    JobEventType = "INBOUND_BOUNCE"
 	JobEventTypeInboundComplaint JobEventType = "INBOUND_COMPLAINT"
-	JobEventTypeRemoveEmail      JobEventType = "REMOVE_EMAIL"
-	JobEventTypeFlagsAdd         JobEventType = "FLAGS_ADD"
-	JobEventTypeFlagsRemove      JobEventType = "FLAGS_REMOVE"
-	JobEventTypeEmailUpdate      JobEventType = "UPDATE_EMAIL"
+	// JobEventTypeInboundDeferral is a delay notice: the receiving server is still retrying a send. A consumer
+	// that does not know it acknowledges and drops it, so it ships consumer-first behind NDR_DEFERRAL_EVENTS.
+	JobEventTypeInboundDeferral JobEventType = "INBOUND_DEFERRAL"
+	JobEventTypeRemoveEmail     JobEventType = "REMOVE_EMAIL"
+	JobEventTypeFlagsAdd        JobEventType = "FLAGS_ADD"
+	JobEventTypeFlagsRemove     JobEventType = "FLAGS_REMOVE"
+	JobEventTypeEmailUpdate     JobEventType = "UPDATE_EMAIL"
 	// JobEventTypeFolderUpdate is a provider moving a message between folders
 	// without a full rescan of it (a Gmail label change).
 	JobEventTypeFolderUpdate  JobEventType = "UPDATE_FOLDER"

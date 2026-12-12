@@ -887,6 +887,12 @@ var table = []Entry{
 		Resolve:    envOr("IMAP_IDLE", "true"),
 	},
 	{
+		Key: "NDR_DEFERRAL_EVENTS", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Workers report a delay notice (a receiving server still retrying a send) as a deferral on that send. Off by default. Turn it on only after every consumer runs a release that knows the event; a consumer that does not drops it. A deferral never suppresses an address or counts as a bounce.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    boolOr("NDR_DEFERRAL_EVENTS", false),
+	},
+	{
 		Key: "GRAPH_PUSH", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Outlook mailboxes subscribe to Microsoft Graph change notifications at the backend's public HTTPS URL instead of only polling.",
 		DocsAnchor: docsMailboxSync,
@@ -973,6 +979,18 @@ var table = []Entry{
 		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_DELEGATION_KEY is unset.",
 		DocsAnchor: docsWorkers,
 		Resolve:    envValue("GOOGLE_WORKSPACE_DELEGATION_KEY_FILE"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A Google Cloud service account key (JSON) that new Google Workspace domain grants are made with. Every grant tries it first and falls back to GOOGLE_WORKSPACE_DELEGATION_KEY. Unset takes no new Google grants.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY_FILE", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_GRANT_KEY is unset.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY_FILE"),
 	},
 	{
 		Key: "MAILHOST_ISPDB", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,

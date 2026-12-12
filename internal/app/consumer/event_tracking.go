@@ -79,7 +79,7 @@ func (tc *TrackingConsumer) engagementRetentionDays(ctx context.Context) int {
 	if tc.retention == nil {
 		return config.EngagementEventRetentionDaysDefault
 	}
-	return tc.retention.RetentionWindows(ctx).EngagementEventDays
+	return max(tc.retention.RetentionWindows(ctx).EngagementEventDays, config.EngagementEventRetentionFloorDays)
 }
 
 // TrackingPolicySource is the operator-editable engagement-classification
@@ -164,7 +164,8 @@ func (tc *TrackingConsumer) Start(ctx context.Context) error {
 	if tc.opens != nil {
 		go tc.backfillOrigins(ctx)
 	}
-	return tc.bus.Subscribe(ctx, []string{tc.topic}, tc.group, tc.receive)
+	// A tracking event that keeps failing is parked on the dead-letter stream instead of retried for ten seconds and lost.
+	return tc.bus.Subscribe(eventbus.WithDeadLetter(ctx, eventbus.DeadLetterPolicy{}), []string{tc.topic}, tc.group, tc.receive)
 }
 
 // sweepPendingClicks fires the effects of human clicks whose timer never
@@ -367,6 +368,7 @@ func (tc *TrackingConsumer) HandleTrackingEvent(ctx context.Context, event *even
 	var instantKind string
 	var linkLabel string
 	var deferred bool
+	var clickRow uuid.UUID
 	switch event.EventType {
 	case events.EventTypeEmailOpened:
 		err = tc.campaignProgressRepo.RecordEmailOpened(ctx, campaignID, contactID, sequenceID, machine)
@@ -384,6 +386,7 @@ func (tc *TrackingConsumer) HandleTrackingEvent(ctx context.Context, event *even
 		machine, reason, click, err = tc.recordClick(ctx, campaignTask, event, at, machine, reason, origin)
 		if click != nil {
 			linkLabel = click.Label
+			clickRow = click.ID
 		}
 		if err == nil && !machine {
 			// The stamp is stored state a burst can walk back; the effects
@@ -430,10 +433,20 @@ func (tc *TrackingConsumer) HandleTrackingEvent(ctx context.Context, event *even
 	// Publish to Pub/Sub for realtime updates (a deferred human click
 	// publishes once its verdict is final)
 	if !deferred {
-		tc.publishTrackingEvent(ctx, campaignTask, *event, machine, linkLabel, origin)
+		tc.publishTrackingEvent(ctx, campaignTask, *event, machine, linkLabel, origin, engagementWebhookID(event, clickRow))
 	}
 
 	return nil
+}
+
+// engagementWebhookID is the webhook event id of one open or click. A logged click
+// is identified by its row, which every reconstruction of the click agrees on; an
+// open, or a click with no row, by the event's key.
+func engagementWebhookID(event *events.TrackingEvent, clickRow uuid.UUID) uuid.UUID {
+	if clickRow != uuid.Nil {
+		return webhookEventID("click", clickRow.String())
+	}
+	return webhookEventID(strings.ToLower(string(event.EventType)), trackingEventKey(event))
 }
 
 // finishHumanClick runs the effects of a click that looked human when it
@@ -475,7 +488,7 @@ func (tc *TrackingConsumer) finishHumanClick(task *repository.CampaignTask, even
 		return
 	}
 	if machine {
-		tc.publishTrackingEvent(ctx, task, event, true, label, origin)
+		tc.publishTrackingEvent(ctx, task, event, true, label, origin, webhookEventID("click", clickID.String()))
 	} else {
 		if tc.evidence != nil {
 			tc.evidence.RecordEvidence(ctx, *task.ContactID, models.Step(task.CampaignID, task.SequenceID), "clicked", task.SequenceID.String(), "")
@@ -483,7 +496,7 @@ func (tc *TrackingConsumer) finishHumanClick(task *repository.CampaignTask, even
 		if tc.advancedService != nil {
 			tc.advancedService.FireInstantActions(ctx, *task.CampaignID, *task.ContactID, *task.SequenceID, "click")
 		}
-		tc.publishTrackingEvent(ctx, task, event, false, label, origin)
+		tc.publishTrackingEvent(ctx, task, event, false, label, origin, webhookEventID("click", clickID.String()))
 	}
 	if err := tc.linkClicks.CompleteAnnounce(ctx, clickID); err != nil {
 		log.Warn().Err(err).Str("click_id", clickID.String()).Msg("could not mark click announcement complete; the sweep may repeat it after the lease")
@@ -567,9 +580,15 @@ func (tc *TrackingConsumer) recordClick(ctx context.Context, task *repository.Ca
 		// durable record of that, written before the event is marked
 		// processed, so a restart or a redelivery fires it exactly once.
 		AnnouncePending: !machine && tc.afterBurstWindow != nil,
+		EventKey:        trackingEventKey(event),
 	}
 	if err := tc.linkClicks.Insert(ctx, click); err != nil {
 		return machine, reason, click, err
+	}
+	if click.Duplicate {
+		// Seen before: the stored row decides, since a burst may have relabelled
+		// it. Its announcement is claimed by id, so running it again fires nothing twice.
+		return click.Machine, click.MachineReason, click, nil
 	}
 
 	if burst {
@@ -617,6 +636,7 @@ func (tc *TrackingConsumer) upgradeClick(ctx context.Context, task *repository.C
 		IPHash:        ipHash,
 		ClickedAt:     at,
 		Origin:        origin,
+		EventKey:      trackingEventKey(event),
 	})
 }
 
@@ -635,6 +655,7 @@ func (tc *TrackingConsumer) logOpen(ctx context.Context, task *repository.Campai
 		Machine:       machine,
 		MachineReason: reason,
 		Origin:        origin,
+		EventKey:      trackingEventKey(event),
 	}
 	if event.UserAgent != nil {
 		open.UserAgent = clipString(*event.UserAgent, 512)
@@ -739,7 +760,7 @@ func clipString(s string, n int) string {
 
 // publishTrackingEvent publishes the tracking event to Pub/Sub for realtime UI
 // updates AND fans an opt-in firehose webhook (campaign.email_opened/clicked).
-func (tc *TrackingConsumer) publishTrackingEvent(ctx context.Context, task *repository.CampaignTask, event events.TrackingEvent, machine bool, linkLabel string, origin models.EngagementOrigin) {
+func (tc *TrackingConsumer) publishTrackingEvent(ctx context.Context, task *repository.CampaignTask, event events.TrackingEvent, machine bool, linkLabel string, origin models.EngagementOrigin, webhookID uuid.UUID) {
 	// Get campaign to find user ID + org
 	campaign, err := tc.campaignRepo.GetByID(ctx, *task.CampaignID)
 	if err != nil || campaign == nil {
@@ -781,7 +802,9 @@ func (tc *TrackingConsumer) publishTrackingEvent(ctx context.Context, task *repo
 			if !origin.Empty() {
 				data["origin"] = originData(origin)
 			}
-			tc.advancedService.EmitCampaignEvent(ctx, *campaign.OrganizationID, whType, data)
+			// The event id is fixed by the engagement, so a redelivered or replayed event
+			// enqueues the same delivery per endpoint and the receiver sees one X-Warmbly-Event-Id.
+			tc.advancedService.EmitCampaignEvent(repository.WithEffectEventID(ctx, webhookID), *campaign.OrganizationID, whType, data)
 		}
 	}
 

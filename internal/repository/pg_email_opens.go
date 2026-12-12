@@ -28,6 +28,12 @@ type EmailOpen struct {
 	UserAgent     string
 	IPHash        string
 	Origin        models.EngagementOrigin
+	// EventKey is the tracking event's identity (see consumer.trackingEventKey).
+	// A second insert of the same (task, key) is dropped, so a redelivered or
+	// replayed event logs one open. Empty keeps the old always-insert behaviour.
+	EventKey string
+	// Duplicate is set by Insert when the key was already logged.
+	Duplicate bool
 }
 
 // Machine-open reasons stored in email_opens.machine_reason.
@@ -72,16 +78,20 @@ func (r *emailOpenRepository) Insert(ctx context.Context, o *EmailOpen) error {
 			(id, task_id, campaign_id, contact_id, sequence_id, opened_at,
 			 machine, machine_reason, user_agent, ip_hash,
 			 client, device_type, os, browser, browser_version, country_code, region, city,
-			 client_type, device_hidden)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+			 client_type, device_hidden, event_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NULLIF($21, ''))
+		ON CONFLICT DO NOTHING
 	`
-	_, err := r.db.Exec(ctx, query,
+	tag, err := r.db.Exec(ctx, query,
 		o.ID, o.TaskID, o.CampaignID, o.ContactID, o.SequenceID, o.OpenedAt,
 		o.Machine, o.MachineReason, o.UserAgent, o.IPHash,
 		o.Origin.Client, o.Origin.DeviceType, o.Origin.OS, o.Origin.Browser, o.Origin.BrowserVersion,
 		o.Origin.CountryCode, o.Origin.Region, o.Origin.City,
-		o.Origin.ClientType, o.Origin.DeviceHidden,
+		o.Origin.ClientType, o.Origin.DeviceHidden, o.EventKey,
 	)
+	if err == nil && o.EventKey != "" && tag.RowsAffected() == 0 {
+		o.Duplicate = true
+	}
 	return err
 }
 

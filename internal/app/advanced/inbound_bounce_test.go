@@ -1,11 +1,15 @@
 package advanced
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -18,6 +22,12 @@ type bounceTaskRepo struct {
 	campaignTask  *repository.CampaignTask
 	campaignErr   error
 	campaignTasks int
+	spans         bool
+	spansErr      error
+}
+
+func (r *bounceTaskRepo) MessageIDSpansAccounts(context.Context, string) (bool, error) {
+	return r.spans, r.spansErr
 }
 
 func (r *bounceTaskRepo) GetTaskByMessageID(context.Context, string) (*repository.Task, error) {
@@ -283,5 +293,106 @@ func TestCopyBounceOwnerTellsACopyFromTheLead(t *testing.T) {
 		if isCopy != tc.isCopy || (owner == nil) != (tc.owner == nil) || (owner != nil && *owner != *tc.owner) {
 			t.Errorf("%s: owner %v copy %v, want %v %v", tc.address, owner, isCopy, tc.owner, tc.isCopy)
 		}
+	}
+}
+
+func TestResolveBounceTarget(t *testing.T) {
+	lead, copied := uuid.New(), uuid.New()
+	owner := func(address string) (*uuid.UUID, bool) {
+		switch address {
+		case "boss@acme.test":
+			return nil, true
+		case "jonas@acme.test":
+			return &copied, true
+		}
+		return &lead, false
+	}
+	for _, tc := range []struct {
+		name, reported, contact string
+		email                   string
+		contactID               *uuid.UUID
+		suffix                  string
+		blocked                 bool
+	}{
+		{"report names the contact", "Lead@Acme.test", "lead@acme.test", "lead@acme.test", &lead, "", false},
+		{"report names nobody", "", "lead@acme.test", "lead@acme.test", &lead, "", false},
+		{"recorded copy recipient", "boss@acme.test", "lead@acme.test", "boss@acme.test", nil, ":boss@acme.test", false},
+		{"recorded copy with its own contact", "jonas@acme.test", "lead@acme.test", "jonas@acme.test", &copied, ":jonas@acme.test", false},
+		{"forwarding hop or forged address", "victim@other.test", "lead@acme.test", "lead@acme.test", &lead, "", true},
+		{"contact has no address", "victim@other.test", "", "victim@other.test", nil, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveBounceTarget(tc.reported, tc.contact, lead, owner)
+			if got.email != tc.email || got.keySuffix != tc.suffix || got.blocked != tc.blocked || (got.contactID == nil) != (tc.contactID == nil) || (got.contactID != nil && *got.contactID != *tc.contactID) {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+// A Message-ID carried by tasks of more than one mailbox is never attributed; a failed check is redelivered.
+func TestRecordInboundBounceRefusesAmbiguousMessageID(t *testing.T) {
+	mailbox := uuid.New()
+	task := &repository.Task{ID: uuid.New(), TaskType: "campaign", EmailAccountID: mailbox, MessageID: "<dup@sender.test>"}
+	emails := &bounceEmailRepo{}
+
+	s := &service{taskRepo: &bounceTaskRepo{task: task, spans: true}, emailRepo: emails}
+	if err := s.RecordInboundBounce(context.Background(), mailbox, "dup@sender.test", "lead@prospect.test", "550 no such user"); err != nil || emails.reads != 0 {
+		t.Fatalf("ambiguous id: err %v, reads %d (must stop before attribution)", err, emails.reads)
+	}
+	if err := s.RecordInboundComplaint(context.Background(), mailbox, "dup@sender.test", "", "abuse"); err != nil || emails.reads != 0 {
+		t.Fatalf("ambiguous id complaint: err %v, reads %d", err, emails.reads)
+	}
+
+	s = &service{taskRepo: &bounceTaskRepo{task: task, spansErr: errors.New("db down")}, emailRepo: emails}
+	if err := s.RecordInboundBounce(context.Background(), mailbox, "dup@sender.test", "lead@prospect.test", "550"); err == nil || err.Code != errx.Internal {
+		t.Fatalf("a failed uniqueness check must be retried, got %v", err)
+	}
+}
+
+// The refusal is visible: one warning per report with its kind, mailbox and Message-ID.
+func TestAmbiguousMessageIDRefusalIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = prev })
+
+	mailbox := uuid.New()
+	task := &repository.Task{ID: uuid.New(), TaskType: "campaign", EmailAccountID: mailbox, MessageID: "<dup@sender.test>"}
+	s := &service{taskRepo: &bounceTaskRepo{task: task, spans: true}, emailRepo: &bounceEmailRepo{}}
+	_ = s.RecordInboundBounce(context.Background(), mailbox, "dup@sender.test", "lead@prospect.test", "550")
+	_ = s.RecordInboundComplaint(context.Background(), mailbox, "dup@sender.test", "", "abuse")
+
+	out := buf.String()
+	for _, want := range []string{`"level":"warn"`, `"report":"bounce"`, `"report":"complaint"`, `"email_account_id":"` + mailbox.String() + `"`, `"message_id":"dup@sender.test"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %s", out, want)
+		}
+	}
+	if strings.Contains(out, "lead@prospect.test") {
+		t.Error("the log carries a recipient address")
+	}
+}
+
+// A blocked report records the bounce event and suppresses nobody; the same bounce unblocked suppresses the address.
+func TestSuppressionBlockedRecordsButDoesNotSuppress(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		blocked  bool
+		suppress int
+	}{{"report names an address the send never went to", true, 0}, {"report names the contact", false, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &suppressionRepo{}
+			req := &models.IngestDeliverabilityEventRequest{
+				EventType: models.DeliverabilityEventBounce, RecipientEmail: recipient,
+				Reason: "550 5.1.1 User unknown", SuppressionBlocked: tc.blocked,
+			}
+			if err := (&service{repo: repo}).IngestDeliverabilityEvent(context.Background(), uuid.New(), req); err != nil {
+				t.Fatal(err)
+			}
+			if len(repo.events) != 1 || len(repo.suppressed) != tc.suppress {
+				t.Fatalf("events %d, suppressed %d, want 1 and %d", len(repo.events), len(repo.suppressed), tc.suppress)
+			}
+		})
 	}
 }
