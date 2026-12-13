@@ -137,6 +137,17 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return nil // Don't create next task
 	}
 
+	// Sending is off for this campaign: keep the chain parked without reading, reserving or counting anything.
+	if !campaign.SendingEnabled {
+		wake := time.Now().Add(config.CampaignMaxDeferMinutes * time.Minute)
+		if cerr := s.createCampaignTask(ctx, campaign.ID, taskRecord.EmailAccountID, wake); cerr != nil {
+			log.Warn().Err(cerr).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("Failed to park campaign task while sending is off")
+		}
+		s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+		executionStatus = "completed"
+		return nil
+	}
+
 	// The chain woke up. Most wake-ups send nothing (the slot is not due, the
 	// pool is spent, the window is closed), so this is "scheduled", never
 	// "active": the dashboard read the old contact-less "active" as a send in

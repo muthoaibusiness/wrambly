@@ -245,6 +245,7 @@ export default function CampaignPreferences() {
             ...(newData.stop_on_company_reply !== campaign.stop_on_company_reply && {
                 stop_on_company_reply: newData.stop_on_company_reply,
             }),
+            ...(newData.sending_enabled !== campaign.sending_enabled && { sending_enabled: newData.sending_enabled }),
             ...(newData.text_only !== campaign.text_only && { text_only: newData.text_only }),
             ...(newData.open_tracking !== campaign.open_tracking && { open_tracking: newData.open_tracking }),
             ...(newData.link_tracking !== campaign.link_tracking && { link_tracking: newData.link_tracking }),
@@ -370,6 +371,9 @@ export default function CampaignPreferences() {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
                         // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
+                        if (data.sending_enabled !== undefined && saved?.sending_enabled !== data.sending_enabled) {
+                            throw new Error('The server did not store "Send emails from this campaign". Try again in a few minutes.');
+                        }
                         if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
                             throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
                         }

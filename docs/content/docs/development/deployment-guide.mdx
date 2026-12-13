@@ -852,6 +852,12 @@ Explicit warmup-day selection uses the existing `warmup_days` mask, with no migr
 
 Upgrade the backend and consumer together, including Cloud's copies when it owns warmup. An older scheduler still intersects explicit warmup days with the sending plan's working days, and an older Cloud-sync reader can normalize all seven days to zero. Explicit weekend sending is consistent once those older processes have drained. Rolling back restores the previous scheduling policy without deleting selected days; keep all writers on the current release to preserve explicit all-day choices through Cloud sync.
 
+### Campaign send switch across versions
+
+`campaigns.sending_enabled` is added with a default of `true`, so the previous application release keeps working on the new schema and existing campaigns send as before. The switch is enforced by the backend and consumer when a campaign pass reserves a send, never by a worker. The current and immediately previous release read each other's rows. Rolling back to a release without the switch makes every active campaign send again, including ones switched off, so turn off or pause the campaigns that must stay quiet before rolling back. Until every backend and consumer runs the new release, an older process can still dispatch from a campaign whose switch is off.
+
+An older release also refuses to start against a newer schema unless `DB_MIGRATIONS_ON_START=false` is set on it. Set that before a rollback, as the hosted deployment already does.
+
 ### Updates without lost work
 
 A service being replaced finishes what it started, as long as the platform gives it the time to:

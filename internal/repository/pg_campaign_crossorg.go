@@ -58,7 +58,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
 			guardrail_tripped_at, guardrail_reason,
 			utm_tracking, utm_source, utm_medium, utm_campaign,
-			last_status_change_at, updated_at, created_at
+			last_status_change_at, updated_at, created_at, sending_enabled
 		)
 		SELECT
 			$2, $3, $4, name, description, 'draft', kind,
@@ -77,7 +77,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
 			NULL, '',
 			utm_tracking, utm_source, utm_medium, utm_campaign,
-			NULL, NOW(), NOW()
+			NULL, NOW(), NOW(), false
 		FROM campaigns
 		WHERE id = $1 AND organization_id = $5
 	`

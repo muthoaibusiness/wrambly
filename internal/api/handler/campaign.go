@@ -168,6 +168,13 @@ func (h *Handler) CreateCampaign(c *gin.Context) {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
+	// Turning sending on is the same act as starting a campaign, so it takes the same permission; turning it off only stops mail.
+	if data.SendingEnabled != nil && *data.SendingEnabled {
+		if xerr := h.hasAccess(c, models.PermSendCampaigns, models.APIPermSendCampaigns); xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+	}
 	if xerr := sendersAllowed(c, data.Senders); xerr != nil {
 		errx.JSON(c, xerr)
 		return
@@ -292,6 +299,13 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
+	// Turning sending on is the same act as starting a campaign, so it takes the same permission; turning it off only stops mail.
+	if data.SendingEnabled != nil && *data.SendingEnabled {
+		if xerr := h.hasAccess(c, models.PermSendCampaigns, models.APIPermSendCampaigns); xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+	}
 	if xerr := restrictedCampaignUpdateAllowed(c, &data); xerr != nil {
 		errx.JSON(c, xerr)
 		return
@@ -313,7 +327,11 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 
 	// Audit log
 	if campaignID, err := uuid.Parse(id); err == nil {
-		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCampaign, &campaignID, nil, nil)
+		var details map[string]string
+		if data.SendingEnabled != nil {
+			details = map[string]string{"sending_enabled": strconv.FormatBool(*data.SendingEnabled)}
+		}
+		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCampaign, &campaignID, nil, details)
 	}
 
 	c.JSON(http.StatusOK, resp)

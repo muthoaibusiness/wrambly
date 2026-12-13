@@ -825,6 +825,11 @@ export function ReviewStep({
                 ))}
             </div>
 
+            <p className="mt-3 text-[11.5px] text-slate-500 flex items-start gap-1.5 leading-relaxed">
+                <AlertCircleIcon className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-px" />
+                <span>New campaigns start with sending off. After launch, turn on “Send emails from this campaign” in its Settings.</span>
+            </p>
+
             {launchBlock && (
                 <p className="mt-3 text-[11.5px] text-slate-500 flex items-start gap-1.5 leading-relaxed">
                     <AlertCircleIcon className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-px" />

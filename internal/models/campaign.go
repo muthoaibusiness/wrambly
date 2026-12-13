@@ -123,6 +123,9 @@ type Campaign struct {
 	// StopOnCompanyReply stops a lead when anyone on its company domain replies.
 	StopOnCompanyReply bool `json:"stop_on_company_reply"`
 
+	// SendingEnabled is the campaign's own send switch: off, nothing is dispatched even while the status is active.
+	SendingEnabled bool `json:"sending_enabled"`
+
 	OpenTracking      bool `json:"open_tracking"`
 	LinkTracking      bool `json:"link_tracking"`
 	TextOnly          bool `json:"text_only"`
@@ -470,6 +473,7 @@ type UpdateCampaign struct {
 	StopOnMeeting *bool `json:"stop_on_meeting"`
 
 	StopOnCompanyReply *bool `json:"stop_on_company_reply"`
+	SendingEnabled     *bool `json:"sending_enabled"`
 
 	OpenTracking      *bool   `json:"open_tracking"`
 	LinkTracking      *bool   `json:"link_tracking"`
@@ -565,6 +569,8 @@ type CreateCampaign struct {
 	StopOnMeeting *bool `json:"stop_on_meeting,omitempty"`
 
 	StopOnCompanyReply *bool `json:"stop_on_company_reply,omitempty"`
+	// SendingEnabled absent means off: a new campaign sends nothing until its owner turns sending on.
+	SendingEnabled *bool `json:"sending_enabled,omitempty"`
 
 	OpenTracking      *bool   `json:"open_tracking,omitempty"`
 	LinkTracking      *bool   `json:"link_tracking,omitempty"`

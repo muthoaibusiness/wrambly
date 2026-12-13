@@ -496,9 +496,9 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, nil
 	}
 
-	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
+	// Refuse a campaign that stopped running, or whose sending was switched off, after the task read it; Reorder locks this row and needs it stopped.
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	err = tx.QueryRow(ctx, `SELECT status = 'active' AND sending_enabled FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil

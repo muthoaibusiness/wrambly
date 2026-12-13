@@ -54,6 +54,18 @@ export function GeneralSection({
                     className="w-full max-w-[420px]"
                 />
             </div>
+            <SettingRow
+                title="Send emails from this campaign"
+                description="When off, nothing is sent from this campaign, even while it is active. Leads, schedule and progress stay as they are, and sending resumes as soon as you turn it back on. New campaigns start with this off."
+                control={
+                    <Toggle
+                        id="campaign-pref-sending-enabled"
+                        ariaLabel="Send emails from this campaign"
+                        value={newCampaign.sending_enabled ?? true}
+                        onChange={(v) => setNewCampaign((bef) => ({ ...bef, sending_enabled: v }))}
+                    />
+                }
+            />
         </div>
     );
 }

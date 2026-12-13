@@ -96,3 +96,84 @@ Hiding only narrows what the existing plan, permission and partner gates already
 ## Open points
 
 - Check the live mailboxes and active org with the backend running before the migration is applied. Nothing is deleted at any step.
+
+## Work log: 12 and 13 December 2026
+
+This section supersedes the open point above: the backend was running when the checks below were made, and every step started from a verified backup. Legend: `[x]` done and checked, `[ ]` not done or not checked here, with the reason on the line.
+
+### 12 December: making the event path safe to replay and retry
+
+Backend and events
+- [x] NATS dead-letter queue, with `warmblyctl events dlq`, `replay-grant` and `replay`
+- [x] Kafka records park in `<topic>.dlq` with their origin, attempts and error headers, and the offset is stored only after the park
+- [x] Tracking publish to NATS retries up to four times under one `event_id`, and an event given up on is reported and counted
+- [x] An inbound bounce or complaint that reached another mailbox of the sending organization is filed under that organization; one for another organization is refused and counted
+- [x] Delay notices become an `INBOUND_DEFERRAL` job event behind the default-off `NDR_DEFERRAL_EVENTS` flag, with the additive branch recorded in the published Avro schema
+- [x] Instant automation fires are recorded in the `instant_fire_runs` ledger with a 60 second deadline
+- [x] Each durable webhook event id is claimed in `webhook_event_claims` (kept 30 days, excluded from workspace archives)
+
+Database (numbered against `main`, which holds 432)
+- [x] 000433 `organization_disabled_features` (Control Warmbly, renumbered)
+- [x] 000434 tracking event key, 000435 and 000436 `event_key` indexes on opens and clicks (idempotent writes)
+- [x] 000437 `instant_fire_runs`, 000438 `webhook_event_claims`
+- [x] The event-key integration test points at the renumbered versions
+- [x] Branch `feat/control-warmbly` published to the fork; upstream `main` is not changed
+
+Carried in from earlier sessions
+- [x] Final release audit (conditional go) and go-live preparation
+
+### 13 December: local production, audit, and the campaign send switch
+
+Local production deployment (this Mac, no remote host)
+- [x] Fresh backup of the main database, test-restored into a throwaway database with matching counts
+- [x] Tracking edge rebuilt and recreated, consumer started, workers kept stopped
+- [x] Smoke tests across backend, dashboard, tracking, realtime and mail sink
+- [x] Data and schema survive a database restart and a backend and consumer restart
+- [x] Localhost only: tunnels stopped, a stale backend that held port 8080 replaced
+
+Production readiness audit and test run (read-only audit, then the approved tests)
+- [x] Stopped containers no longer restart on their own, so nothing can send by accident
+- [x] Blob volume copied read-only, 542 files, SHA256 manifests identical
+- [x] Disposable clone (loopback, no worker, mailboxes neutralized): tenant isolation, webhook retry and HMAC, consumer crash recovery, tracking rate limits, controlled load, database and blob restore
+- [x] Previous release against the newer schema: boots and serves the same data only with `DB_MIGRATIONS_ON_START=false`; documented in the deployment guide
+
+Campaign send switch (`campaigns.sending_enabled`, migration 000439)
+- [x] Off means nothing is dispatched even while the campaign is active; pending and retry tasks hit the same gate
+- [x] Enforced twice: an early exit parks the campaign task, and the send reservation re-checks the flag inside its transaction
+- [x] Existing campaigns stay on; new campaigns, copies and API or CLI creates start off (owner decision)
+- [x] Turning sending on needs `SEND_CAMPAIGNS` on create and update; turning it off needs only edit rights
+- [x] Audit entry on every change that carries the field
+- [x] Settings toggle (General section), banner with a one-click "Turn sending on", launch review line
+- [x] Docs: API reference, endpoints, campaigns guide, rollback window
+- [x] Applied to the local live stack after a verified backup: schema 439, all existing campaigns on, counts unchanged, workers stopped
+- [ ] Not committed yet
+
+## Checklist by system
+
+| System | Done | Not done or not checked |
+| --- | --- | --- |
+| Database | 433 to 439 applied locally, idempotent, down migrations work | Hosted rollout order not exercised |
+| Backend API | Send switch field, permission gate, audit | Handler-level test of the gate with fakes |
+| Consumer and events | DLQ, retries, claims, ledger, deferral flag | Hosted Kafka path not tested |
+| Worker | Stopped by design, no change | Start only after sending is verified on purpose |
+| Tracking edge | Idempotent events, retry, rate limits tested | None open |
+| Web | Toggle, banner, review line, typecheck and lint clean | Not opened in a browser yet |
+| Docs | Reference, guide, rollback window | `pnpm build` and link check not run |
+| Deploy and ops | Backups, clone tests, local rollout | Native stack is unsupervised |
+| Security | Isolation and permission gate tested on a clone | Full CI `make lint` (needs Linux `flock`) |
+| Self-host | Defaults unchanged, optional flags only | Fresh install and upgrade path not re-run |
+
+## Future changes (none started, each needs approval)
+
+- [ ] Commit the send switch and push the branch
+- [ ] Run the full CI lint on Linux, then open the upstream pull request
+- [ ] Set a timezone, start date and guardrails on the active campaign (changes real campaign settings)
+- [ ] Decide what to do with unattached Docker volumes left by earlier disposable runs
+- [ ] Move the native blob root onto the persistent blob volume (needs a backend and consumer restart)
+- [ ] Refuse or warn, instead of crash-looping, when the database is ahead of an older binary
+- [ ] Tell CLI users and the `skills/` playbooks that new campaigns start with sending off
+- [ ] Show "sending off" on the campaigns list and log an audit entry only when the value changes
+- [ ] Supervise the native backend and consumer so they restart on their own
+- [ ] Test hosted Kafka, then decide on enabling `NDR_DEFERRAL_EVENTS`
+- [ ] Control Warmbly phase 2: block a hidden tab's API routes (each part approved separately)
+- [ ] Auto-reply (see `auto-reply.md`)
