@@ -18,6 +18,8 @@ import (
 type AnalyticsService interface {
 	// Warmup analytics
 	GetWarmupAnalytics(ctx context.Context, orgID uuid.UUID, emailAccountID *uuid.UUID, from, to time.Time) (*models.WarmupAnalytics, *errx.Error)
+	// GetWarmupOverview is the workspace's warmup summary and daily series with one row per mailbox, from one query set.
+	GetWarmupOverview(ctx context.Context, orgID uuid.UUID, from, to time.Time) (*models.WarmupOverview, *errx.Error)
 	// GetWarmupPlacement is where warmup mail landed, for one mailbox or the workspace.
 	GetWarmupPlacement(ctx context.Context, orgID uuid.UUID, emailAccountID *uuid.UUID, from, to time.Time) (*models.WarmupPlacementReport, *errx.Error)
 	GetWarmupStatsForAccounts(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID, from, to time.Time) ([]models.WarmupDailyStats, *errx.Error)
@@ -157,6 +159,24 @@ func (s *analyticsService) GetWarmupAnalytics(ctx context.Context, orgID uuid.UU
 	}
 
 	return analytics, nil
+}
+
+func (s *analyticsService) GetWarmupOverview(ctx context.Context, orgID uuid.UUID, from, to time.Time) (*models.WarmupOverview, *errx.Error) {
+	// The totals and the daily series are the workspace-wide GetWarmupAnalytics, so the two endpoints cannot disagree.
+	all, xerr := s.GetWarmupAnalytics(ctx, orgID, nil, from, to)
+	if xerr != nil {
+		return nil, xerr
+	}
+	mailboxes, xerr := s.analyticsRepo.GetWarmupMailboxStats(ctx, orgID, from, to)
+	if xerr != nil {
+		return nil, xerr
+	}
+	return &models.WarmupOverview{
+		DateRange:  all.DateRange,
+		Summary:    all.Summary,
+		DailyStats: all.DailyStats,
+		Mailboxes:  mailboxes,
+	}, nil
 }
 
 func (s *analyticsService) GetCampaignAnalytics(ctx context.Context, orgID, campaignID uuid.UUID, period *models.DateRange) (*models.CampaignAnalytics, *errx.Error) {

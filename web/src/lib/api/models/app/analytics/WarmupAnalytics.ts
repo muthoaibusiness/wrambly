@@ -28,3 +28,22 @@ export default interface WarmupAnalytics {
     summary: WarmupSummary;
     daily_stats: WarmupDailyStat[];
 }
+
+// One workspace mailbox's warmup over the range, from GET /analytics/warmup/overview.
+export interface WarmupMailboxStats {
+    email_account_id: string;
+    email: string;
+    emails_sent: number;
+    emails_replied: number;
+    emails_received: number;
+    reply_rate: number; // percentage
+    days_active: number;
+}
+
+// Workspace-wide warmup: the same summary and daily series as WarmupAnalytics, plus a row per mailbox.
+export interface WarmupOverview {
+    date_range: DateRange;
+    summary: WarmupSummary;
+    daily_stats: WarmupDailyStat[];
+    mailboxes: WarmupMailboxStats[];
+}

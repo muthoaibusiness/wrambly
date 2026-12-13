@@ -264,6 +264,50 @@ Results are scoped to the selected workspace, so every member with access sees t
 
 `email_account_id` is the zero UUID when no `email_id` filter is supplied.
 
+## Get warmup overview
+
+`GET /analytics/warmup/overview`
+
+Returns the workspace's warmup summary and per-day series over a date range, plus one row per mailbox that had warmup activity in it, in a single request. Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`.
+
+`summary` and `daily_stats` are the same figures `GET /analytics/warmup` returns without `email_id`, including Cloud history for enrolled mailboxes on a linked self-hosted instance. `mailboxes` lists this workspace's own mailboxes only, most sends first, and a mailbox with no sends and no arrivals in the range is left out. Each row's `days_active` counts the dates with a warmup statistics row. Nothing is filled in for days with no recorded warmup, so a range before a mailbox started or after it stopped simply has no rows.
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `from` | query | string | Required. Range start (`YYYY-MM-DD`). |
+| `to` | query | string | Required. Range end (`YYYY-MM-DD`). |
+
+### Response
+
+```json
+{
+  "date_range": { "from": "2026-06-01T00:00:00Z", "to": "2026-06-03T00:00:00Z" },
+  "summary": {
+    "total_sent": 36,
+    "total_replied": 14,
+    "total_received": 33,
+    "average_daily": 12.0,
+    "reply_rate": 38.9,
+    "target_progress": 90.0,
+    "days_active": 3
+  },
+  "daily_stats": [
+    { "date": "2026-06-01", "emails_sent": 10, "emails_replied": 3, "emails_received": 9, "target_volume": 12, "active": true }
+  ],
+  "mailboxes": [
+    {
+      "email_account_id": "a0a1a2a3-0000-0000-0000-000000000003",
+      "email": "sender@example.com",
+      "emails_sent": 20,
+      "emails_replied": 8,
+      "emails_received": 18,
+      "reply_rate": 40.0,
+      "days_active": 3
+    }
+  ]
+}
+```
+
 ## Get warmup placement
 
 `GET /analytics/warmup/placement`

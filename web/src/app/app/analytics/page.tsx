@@ -1,19 +1,19 @@
 import { NoAccess } from "@/components/layout/NoAccess";
 import { trackedRate, trackedUnit } from "@/lib/trackedRate";
 import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import useBrowseState from "@/hooks/useBrowseState";
 import { useUserProfile } from "@/hooks/context/user";
-import { analyticsRange, analyticsHiddenMetrics, analyticsCampaignFilter } from "@/lib/browse-accounts-analytics";
+import { analyticsRange, analyticsTab, analyticsHiddenMetrics, analyticsCampaignFilter } from "@/lib/browse-accounts-analytics";
+import { AnalyticsTabs, ErrorState, RangeTabs, type AnalyticsTab } from "@/components/app/analytics/AnalyticsTabs";
+import WarmupAnalyticsTab from "@/components/app/analytics/WarmupAnalyticsTab";
 import { Link } from "@tanstack/react-router";
 import {
     ActivityIcon,
-    AlertTriangleIcon,
     ArrowUpRightIcon,
     Loader2Icon,
     MailCheckIcon,
     MousePointerClickIcon,
-    RefreshCcwIcon,
     ReplyIcon,
     SendIcon,
     TriangleAlertIcon,
@@ -36,6 +36,8 @@ import AnalyticsShareButton from "@/components/app/analytics/AnalyticsShareButto
 import CampaignScopePicker from "@/components/app/analytics/CampaignScopePicker";
 import { ALL_CAMPAIGNS, isScoped, scopeLabel } from "@/components/app/analytics/campaignScope";
 import useDashboard from "@/lib/api/hooks/app/analytics/useDashboard";
+import useDeliverability from "@/lib/api/hooks/app/analytics/useDeliverability";
+import { BAND, bandForRate } from "@/components/app/placement/placement";
 import { periodWindow } from "@/lib/campaignPeriod";
 import DirectMailSection from "@/components/app/analytics/DirectMailSection";
 import OriginBadge from "@/components/app/engagement/OriginBadge";
@@ -68,7 +70,14 @@ function num(v: number | undefined): string {
     return (v ?? 0).toLocaleString();
 }
 
+// Campaigns is the first and default tab; the Warmup tab is its own component.
 export default function AnalyticsPage() {
+    const [tab, setTab] = useBrowseState<AnalyticsTab>("analytics.tab", "campaigns", analyticsTab);
+    const tabs = <AnalyticsTabs value={tab} onChange={setTab} />;
+    return tab === "warmup" ? <WarmupAnalyticsTab tabs={tabs} /> : <CampaignAnalyticsTab tabs={tabs} />;
+}
+
+function CampaignAnalyticsTab({ tabs }: { tabs: ReactNode }) {
     const canView = usePermission("VIEW_ANALYTICS");
     // Hand-written mail is reported workspace-wide, outside a restricted scope.
     const restricted = useAccessRestricted();
@@ -77,6 +86,10 @@ export default function AnalyticsPage() {
     const [hiddenMetrics, setHiddenMetrics] = useBrowseState<Metric[]>("analytics.hiddenMetrics", [], analyticsHiddenMetrics);
     const [filter, setFilter] = useBrowseState<DashboardCampaignFilter>("analytics.campaigns", ALL_CAMPAIGNS, analyticsCampaignFilter);
     const dash = useDashboard(range, filter);
+    // Placement-test results for the range; the tests are workspace-wide, so the campaign filter does not narrow them.
+    const deliv = useDeliverability(range);
+    const placementRate = deliv.data?.inbox_placement_rate ?? undefined;
+    const placementSamples = deliv.data?.placement_samples ?? 0;
     const d = dash.data;
     const os = d?.overall_stats;
     const scoped = isScoped(filter);
@@ -154,11 +167,12 @@ export default function AnalyticsPage() {
                     <Loader2Icon className="w-3.5 h-3.5 text-slate-400 animate-spin" aria-label="Updating" />
                 )}
                 <CampaignScopePicker value={filter} onChange={setFilter} scope={d?.scope} />
+                {tabs}
                 <RangeTabs value={range} onChange={setRange} />
                 <AnalyticsShareButton data={shareData} filename={`warmbly-analytics-${range}.png`} />
             </PageTopbar>
 
-            <StatStrip cols={4}>
+            <StatStrip cols={5}>
                 <TrendStat
                     label="Total sent"
                     value={num(os?.total_emails_sent)}
@@ -187,6 +201,23 @@ export default function AnalyticsPage() {
                     kind="bars"
                     tone="slate"
                     format={(v) => `${v.toLocaleString()} ${v === 1 ? "reply" : "replies"}`}
+                />
+                <TrendStat
+                    label="Inbox placement"
+                    value={
+                        <span className={placementRate != null ? BAND[bandForRate(placementRate)].text : undefined}>
+                            {placementRate != null ? pct(placementRate) : "—"}
+                        </span>
+                    }
+                    unit={
+                        deliv.isError
+                            ? "couldn't load"
+                            : placementRate != null
+                              ? `${placementSamples.toLocaleString()} test ${placementSamples === 1 ? "sample" : "samples"}${scoped ? " · workspace-wide" : ""}`
+                              : "no placement tests yet"
+                    }
+                    pending={deliv.isPending}
+                    tone="emerald"
                 />
                 <TrendStat
                     label="Bounce rate"
@@ -422,48 +453,6 @@ function ActivityRow({ a }: { a: RecentActivityItem }) {
                     {new Date(a.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                 </span>
             </span>
-        </div>
-    );
-}
-
-function RangeTabs({ value, onChange }: { value: Range; onChange: (v: Range) => void }) {
-    const opts: Range[] = ["7d", "30d", "90d"];
-    return (
-        <div className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-            {opts.map((o) => (
-                <button
-                    key={o}
-                    onClick={() => onChange(o)}
-                    className={`h-7 px-2.5 rounded text-[12px] font-medium transition-colors ${
-                        value === o ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
-                    }`}
-                >
-                    {o}
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function ErrorState({ onRetry, isRefetching }: { onRetry: () => void; isRefetching: boolean }) {
-    return (
-        <div className="px-5 py-12 text-center">
-            <div className="mx-auto mb-3 size-8 rounded-md bg-rose-50 text-rose-600 flex items-center justify-center">
-                <AlertTriangleIcon className="w-4 h-4" />
-            </div>
-            <p className="text-[12.5px] text-slate-900 font-medium">Couldn't load analytics</p>
-            <p className="text-[11.5px] text-slate-500 mt-1 max-w-[44ch] mx-auto leading-relaxed">
-                The request failed. The backend may be down or returning an error.
-            </p>
-            <button
-                type="button"
-                onClick={onRetry}
-                disabled={isRefetching}
-                className="mt-4 h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
-            >
-                {isRefetching ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <RefreshCcwIcon className="w-3 h-3" />}
-                Try again
-            </button>
         </div>
     );
 }

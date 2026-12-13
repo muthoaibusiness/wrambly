@@ -70,6 +70,26 @@ type WarmupDailyStats struct {
 	Active bool `json:"active"`
 }
 
+// WarmupMailboxStats is one mailbox's warmup over a range.
+type WarmupMailboxStats struct {
+	EmailAccountID uuid.UUID `json:"email_account_id"`
+	Email          string    `json:"email"`
+	EmailsSent     int       `json:"emails_sent"`
+	EmailsReplied  int       `json:"emails_replied"`
+	EmailsReceived int       `json:"emails_received"`
+	ReplyRate      float64   `json:"reply_rate"` // percentage
+	DaysActive     int       `json:"days_active"`
+}
+
+// WarmupOverview is the workspace's warmup over a range: the same summary and
+// daily series as WarmupAnalytics, plus one row per mailbox that had activity.
+type WarmupOverview struct {
+	DateRange  DateRange            `json:"date_range"`
+	Summary    WarmupSummary        `json:"summary"`
+	DailyStats []WarmupDailyStats   `json:"daily_stats"`
+	Mailboxes  []WarmupMailboxStats `json:"mailboxes"`
+}
+
 // Campaign Analytics
 
 type CampaignAnalytics struct {

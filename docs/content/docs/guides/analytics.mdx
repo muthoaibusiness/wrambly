@@ -118,6 +118,16 @@ Live, scoped by `7d`, `30d`, or `90d` tabs, and by default covering every campai
 
 Sending totals, trends, comparisons, and top-campaign rates count email steps only. Completed wait and action steps move a sequence forward but never inflate the number of messages sent.
 
+### Warmup tab
+
+The **Warmup** tab beside **Campaigns** shows the workspace's warmup history for the same `7d`, `30d`, or `90d` range: sent, replied and received totals, the reply rate, a day-by-day chart, and a row per mailbox with its sends, replies, arrivals, reply rate and active days. It reads warmup activity only, so it fills in for a workspace that is warming mailboxes before it sends a campaign. Days with no recorded warmup stay empty, and the history stops where the mailboxes stopped warming.
+
+The Warmup tab also shows **Inbox placement**: the share of verified warmup deliveries that did not land in spam, read the way the [Deliverability](./deliverability.mdx) page reads it. Only deliveries to Google, Microsoft and Yahoo recipients count, and the figure stays blank until there are 10 of them in the range. It describes where warmup mail landed. It does not guarantee where other mail will land.
+
+The **Campaigns** tab has its own **Inbox placement** figure, taken from your [placement tests](./placement-tests.mdx) for the range. Placement tests belong to the whole workspace, so choosing campaigns in the filter does not narrow it. It reads "no placement tests yet" until a test has run.
+
+The sidebar panel shows warmup alongside campaign sends: a second line under today's count, and a second line on the 14-day chart. Each line is scaled to its own peak, because warmup volume is usually much higher than campaign volume.
+
 ### Platform admin send counters
 
 The admin **Overview** counts confirmed warmup, campaign, direct email, and placement-test sends across this instance. **Emails sent today** uses the UTC calendar day, not each mailbox's local sending timezone. The all-time total uses the available confirmed task history.

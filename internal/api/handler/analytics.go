@@ -35,7 +35,44 @@ func (h *Handler) GetWarmupAnalytics(c *gin.Context) {
 		}
 	}
 
-	// Parse date range (required)
+	from, to, ok := warmupRange(c)
+	if !ok {
+		return
+	}
+
+	analytics, xerr := h.AnalyticsService.GetWarmupAnalytics(c.Request.Context(), *orgID, emailAccountID, from, to)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+
+	c.JSON(http.StatusOK, analytics)
+}
+
+// GetWarmupOverview gets the workspace's warmup totals, daily series and one row per mailbox.
+// GET /analytics/warmup/overview
+func (h *Handler) GetWarmupOverview(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+	from, to, ok := warmupRange(c)
+	if !ok {
+		return
+	}
+
+	overview, xerr := h.AnalyticsService.GetWarmupOverview(c.Request.Context(), *orgID, from, to)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+
+	c.JSON(http.StatusOK, overview)
+}
+
+// warmupRange reads the required from and to dates (YYYY-MM-DD) and answers the request itself when they are bad.
+func warmupRange(c *gin.Context) (from, to time.Time, ok bool) {
 	fromStr := c.Query("from")
 	toStr := c.Query("to")
 
@@ -50,7 +87,7 @@ func (h *Handler) GetWarmupAnalytics(c *gin.Context) {
 		return
 	}
 
-	to, err := time.Parse("2006-01-02", toStr)
+	to, err = time.Parse("2006-01-02", toStr)
 	if err != nil {
 		errx.Handle(c, errx.New(errx.BadRequest, "Invalid to date format (expected YYYY-MM-DD)"))
 		return
@@ -59,14 +96,7 @@ func (h *Handler) GetWarmupAnalytics(c *gin.Context) {
 		errx.Handle(c, errx.New(errx.BadRequest, "from must be on or before to"))
 		return
 	}
-
-	analytics, xerr := h.AnalyticsService.GetWarmupAnalytics(c.Request.Context(), *orgID, emailAccountID, from, to)
-	if xerr != nil {
-		errx.Handle(c, xerr)
-		return
-	}
-
-	c.JSON(http.StatusOK, analytics)
+	return from, to, true
 }
 
 // GetWarmupPlacement reports where warmup mail landed (inbox, category tabs,

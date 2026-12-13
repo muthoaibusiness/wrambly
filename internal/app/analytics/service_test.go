@@ -352,3 +352,40 @@ func TestDashboardScopeCountAfterGrantIntersection(t *testing.T) {
 		})
 	}
 }
+
+type warmupOverviewRepoStub struct {
+	warmupAnalyticsRepoStub
+	orgs      []uuid.UUID
+	mailboxes []models.WarmupMailboxStats
+}
+
+func (s *warmupOverviewRepoStub) GetWarmupMailboxStats(_ context.Context, orgID uuid.UUID, _, _ time.Time) ([]models.WarmupMailboxStats, *errx.Error) {
+	s.orgs = append(s.orgs, orgID)
+	return s.mailboxes, nil
+}
+
+func TestWarmupOverviewMatchesTheWorkspaceSeriesAndListsMailboxes(t *testing.T) {
+	repo := &warmupOverviewRepoStub{
+		warmupAnalyticsRepoStub: warmupAnalyticsRepoStub{stats: []models.WarmupDailyStats{
+			{Date: "2026-12-09", EmailsSent: 28, EmailsReplied: 6, TargetVolume: 30, Active: true},
+			{Date: "2026-12-10", EmailsSent: 60, EmailsReplied: 26, TargetVolume: 60, Active: true},
+		}},
+		mailboxes: []models.WarmupMailboxStats{{Email: "a@example.com", EmailsSent: 88}},
+	}
+	svc := &analyticsService{analyticsRepo: repo}
+	org := uuid.New()
+
+	got, xerr := svc.GetWarmupOverview(context.Background(), org, time.Time{}, time.Now())
+	if xerr != nil {
+		t.Fatalf("GetWarmupOverview: %v", xerr)
+	}
+	if got.Summary.TotalSent != 88 || len(got.DailyStats) != 2 {
+		t.Errorf("summary sent = %d over %d days; want 88 over 2", got.Summary.TotalSent, len(got.DailyStats))
+	}
+	if len(got.Mailboxes) != 1 || got.Mailboxes[0].EmailsSent != got.Summary.TotalSent {
+		t.Errorf("mailbox rows = %+v; want one row adding up to the summary", got.Mailboxes)
+	}
+	if len(repo.orgs) != 1 || repo.orgs[0] != org {
+		t.Errorf("mailbox query ran for %v; want only the caller's workspace %v", repo.orgs, org)
+	}
+}

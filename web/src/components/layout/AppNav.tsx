@@ -60,6 +60,8 @@ import usePipelines from "@/lib/api/hooks/app/crm/pipelines/usePipelines";
 import useTemplates from "@/lib/api/hooks/app/templates/useTemplates";
 import useUsageOverview from "@/lib/api/hooks/app/analytics/useUsageOverview";
 import useDashboard from "@/lib/api/hooks/app/analytics/useDashboard";
+import useWarmupOverview from "@/lib/api/hooks/app/analytics/useWarmupOverview";
+import useUtcToday from "@/hooks/useUtcToday";
 import mailboxDisplayStatus from "@/lib/mailboxStatus";
 import useAPIKeys from "@/lib/api/hooks/app/api-keys/useAPIKeys";
 import useIntegrationConnections from "@/lib/api/hooks/app/integrations/useIntegrationConnections";
@@ -959,6 +961,10 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
     const emails = useAppStore((s) => s.emails);
     const unseenCount = useAppStore((s) => s.unseenCount);
     const dash = useDashboard("30d");
+    // Warmup is most of a young workspace's traffic and is not in the campaign trend, so it gets its own line.
+    const today = useUtcToday();
+    const warmFrom = useMemo(() => new Date(Date.parse(`${today}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10), [today]);
+    const warm = useWarmupOverview(warmFrom, today);
     const [hovered, setHovered] = useState<number | null>(null);
 
     const serverCapacity = dash.data?.capacity_today?.capacity;
@@ -983,7 +989,7 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
         return { active: a, mailboxes: m, capacity: cap };
     }, [emails, serverCapacity]);
 
-    const { sentToday, trend } = useMemo(() => {
+    const { sentToday, warmToday, warmTarget, trend } = useMemo(() => {
         // daily_trend only contains days that had sends; rebuild a continuous
         // last-14-days axis (zero-filling the gaps) so the sparkline's x
         // spacing is honest — otherwise a quiet week would be silently
@@ -991,16 +997,18 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
         const byDate = new Map(
             (dash.data?.daily_trend ?? []).map((d) => [d.date?.slice(0, 10), d.sent]),
         );
-        const out: { date: string; sent: number }[] = [];
+        const warmByDate = new Map((warm.data?.daily_stats ?? []).map((d) => [d.date.slice(0, 10), d]));
+        const out: { date: string; sent: number; warmup: number }[] = [];
         const now = new Date();
         for (let i = 13; i >= 0; i--) {
             const d = new Date(now);
             d.setUTCDate(now.getUTCDate() - i);
             const key = d.toISOString().slice(0, 10);
-            out.push({ date: key, sent: byDate.get(key) ?? 0 });
+            out.push({ date: key, sent: byDate.get(key) ?? 0, warmup: warmByDate.get(key)?.emails_sent ?? 0 });
         }
-        return { sentToday: out[out.length - 1].sent, trend: out };
-    }, [dash.data]);
+        const last = out[out.length - 1];
+        return { sentToday: last.sent, warmToday: last.warmup, warmTarget: warmByDate.get(last.date)?.target_volume ?? 0, trend: out };
+    }, [dash.data, warm.data]);
 
     const scrub = hovered != null ? trend[hovered] : undefined;
     const pct = capacity > 0 ? Math.min(100, (sentToday / capacity) * 100) : 0;
@@ -1013,6 +1021,7 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
             capacity > 0
                 ? `${sentToday.toLocaleString()} of ${capacity.toLocaleString()} sent today`
                 : `${sentToday.toLocaleString()} sent today`;
+        const summaryAll = `${summary} · ${warmToday.toLocaleString()} warmup`;
         return (
             <Tooltip>
                 <TooltipTrigger asChild>
@@ -1020,7 +1029,7 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
                         to="/app/analytics"
                         className="group mx-auto mt-2 mb-3 flex w-8 flex-col items-center gap-1 rounded-md border border-slate-200/70 bg-white/80 px-1 py-1.5 transition-colors hover:border-slate-300 hover:bg-white"
                     >
-                        <span className="sr-only">Analytics · {summary}</span>
+                        <span className="sr-only">Analytics · {summaryAll}</span>
                         <span aria-hidden className="text-[10px] font-semibold leading-none tabular-nums text-slate-900">
                             {compactN(sentToday)}
                         </span>
@@ -1033,7 +1042,7 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
                     </Link>
                 </TooltipTrigger>
                 <TooltipContent side="right" sideOffset={8}>
-                    {summary}
+                    {summaryAll}
                 </TooltipContent>
             </Tooltip>
         );
@@ -1069,6 +1078,19 @@ function LivePanel({ collapsed = false }: { collapsed?: boolean }) {
                         </span>
                     </>
                 )}
+            </div>
+
+            {/* Warmup alongside the campaign figure; the emerald line below is the same series. */}
+            <div
+                className="px-2.5 mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[10.5px] text-slate-500"
+                title="Warmup emails sent today across the workspace"
+            >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                {scrub
+                    ? `${scrub.warmup.toLocaleString()} warmup ${formatTrendDay(scrub.date)}`
+                    : warmTarget > 0
+                      ? `${warmToday.toLocaleString()} of ${warmTarget.toLocaleString()} warmup today`
+                      : `${warmToday.toLocaleString()} warmup today`}
             </div>
 
             {/* Capacity meter: same-ramp track so the unfilled part still reads
@@ -1145,69 +1167,71 @@ const SPARK_PAD_X = 6;
 const SPARK_PAD_TOP = 6;
 const SPARK_PAD_BOTTOM = 3;
 
+// Catmull-Rom → cubic bezier through the points; control ys are clamped so a spike next to a flat run never overshoots the frame.
+function smoothPath(pts: { x: number; y: number }[], baseY: number): string {
+    const n = pts.length;
+    const clamp = (y: number) => Math.min(baseY, Math.max(SPARK_PAD_TOP, y));
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < n - 1; i++) {
+        const p0 = pts[i - 1] ?? pts[i];
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const p3 = pts[i + 2] ?? p2;
+        const c1x = p1.x + (p2.x - p0.x) / 6;
+        const c1y = clamp(p1.y + (p2.y - p0.y) / 6);
+        const c2x = p2.x - (p3.x - p1.x) / 6;
+        const c2y = clamp(p2.y - (p3.y - p1.y) / 6);
+        d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+    }
+    return d;
+}
+
 /**
- * Sparkline — the last two weeks of send volume as a smooth area line
- * (Catmull-Rom smoothing, gradient wash under the stroke, end-of-series
- * dot with a surface ring). Full-bleed across the card; the chips row's
- * top border underneath doubles as the baseline. Invisible per-day hit
- * columns report the hovered day via onHover so the hero number above
- * scrubs with the cursor.
+ * Sparkline: the last two weeks of campaign sends (sky, with a wash) and
+ * warmup sends (emerald). Each line is scaled to its own peak, because warmup
+ * runs at many times the campaign volume and a shared axis would flatten the
+ * campaign line; the hero rows above read the exact numbers. Full-bleed
+ * across the card; the chips row's top border underneath doubles as the
+ * baseline. Invisible per-day hit columns report the hovered day via onHover
+ * so the hero numbers above scrub with the cursor.
  */
 function Sparkline({
     points,
     hovered,
     onHover,
 }: {
-    points: { date: string; sent: number }[];
+    points: { date: string; sent: number; warmup: number }[];
     hovered: number | null;
     onHover: (i: number | null) => void;
 }) {
-    const { linePath, areaPath, dots, hasVolume } = useMemo(() => {
-        const n = points.length;
+    const n = points.length;
+    const { campaign, warmup } = useMemo(() => {
+        if (n < 2) return { campaign: null, warmup: null };
         const baseY = SPARK_H - SPARK_PAD_BOTTOM;
-        if (n < 2) {
-            return {
-                linePath: "",
-                areaPath: "",
-                dots: [] as { x: number; y: number }[],
-                hasVolume: false,
-            };
-        }
-        const max = Math.max(...points.map((p) => p.sent), 1);
         const span = SPARK_W - SPARK_PAD_X * 2;
         const usable = baseY - SPARK_PAD_TOP;
-        const pts = points.map((p, i) => ({
-            x: SPARK_PAD_X + (i / (n - 1)) * span,
-            y: baseY - (p.sent / max) * usable,
-        }));
-        // Catmull-Rom → cubic bezier; control ys are clamped so a spike next
-        // to a flat run never overshoots the frame.
-        const clamp = (y: number) =>
-            Math.min(baseY, Math.max(SPARK_PAD_TOP, y));
-        let d = `M ${pts[0].x} ${pts[0].y}`;
-        for (let i = 0; i < n - 1; i++) {
-            const p0 = pts[i - 1] ?? pts[i];
-            const p1 = pts[i];
-            const p2 = pts[i + 1];
-            const p3 = pts[i + 2] ?? p2;
-            const c1x = p1.x + (p2.x - p0.x) / 6;
-            const c1y = clamp(p1.y + (p2.y - p0.y) / 6);
-            const c2x = p2.x - (p3.x - p1.x) / 6;
-            const c2y = clamp(p2.y - (p3.y - p1.y) / 6);
-            d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
-        }
-        return {
-            linePath: d,
-            areaPath: `${d} L ${pts[n - 1].x} ${baseY} L ${pts[0].x} ${baseY} Z`,
-            dots: pts,
-            hasVolume: points.some((p) => p.sent > 0),
+        const build = (pick: (p: (typeof points)[number]) => number) => {
+            const max = Math.max(...points.map(pick), 1);
+            const dots = points.map((p, i) => ({
+                x: SPARK_PAD_X + (i / (n - 1)) * span,
+                y: baseY - (pick(p) / max) * usable,
+            }));
+            const line = smoothPath(dots, baseY);
+            return {
+                dots,
+                line,
+                area: `${line} L ${dots[n - 1].x} ${baseY} L ${dots[0].x} ${baseY} Z`,
+                hasVolume: points.some((p) => pick(p) > 0),
+            };
         };
-    }, [points]);
+        return { campaign: build((p) => p.sent), warmup: build((p) => p.warmup) };
+    }, [points, n]);
 
-    const n = points.length;
     const step = n > 1 ? (SPARK_W - SPARK_PAD_X * 2) / (n - 1) : 0;
-    const hoverDot = hovered != null ? dots[hovered] : undefined;
-    const endDot = dots[dots.length - 1];
+    const lines = [
+        { key: "warmup", s: warmup, stroke: "stroke-emerald-500", fill: "fill-emerald-500" },
+        { key: "campaign", s: campaign, stroke: "stroke-sky-500", fill: "fill-sky-500" },
+    ];
 
     return (
         <svg
@@ -1216,7 +1240,7 @@ function Sparkline({
             aria-hidden
             className={cn(
                 "mt-1 block w-full h-[34px]",
-                hasVolume ? "text-sky-500" : "text-slate-300",
+                campaign?.hasVolume ? "text-sky-500" : "text-slate-300",
             )}
             onMouseLeave={() => onHover(null)}
         >
@@ -1226,53 +1250,49 @@ function Sparkline({
                     <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
                 </linearGradient>
             </defs>
-            {linePath && hasVolume && (
-                <path d={areaPath} fill="url(#livepanel-spark-fill)" />
+            {campaign && campaign.hasVolume && <path d={campaign.area} fill="url(#livepanel-spark-fill)" />}
+            {/* Warmup underneath, campaign on top: the campaign line is the one that can go flat. */}
+            {lines.map(({ key, s: line, stroke }) =>
+                line ? (
+                    <path
+                        key={key}
+                        d={line.line}
+                        fill="none"
+                        stroke={key === "campaign" && !line.hasVolume ? "currentColor" : undefined}
+                        className={key === "campaign" && !line.hasVolume ? undefined : stroke}
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                    />
+                ) : null,
             )}
-            {linePath && (
-                <path
-                    d={linePath}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+            {/* Hover scrub: hairline + a marker on each line for the hovered day. */}
+            {hovered != null && campaign?.dots[hovered] && (
+                <line
+                    x1={campaign.dots[hovered].x}
+                    y1={SPARK_PAD_TOP - 4}
+                    x2={campaign.dots[hovered].x}
+                    y2={SPARK_H - SPARK_PAD_BOTTOM}
+                    className="stroke-slate-200"
+                    strokeWidth="1"
                     vectorEffect="non-scaling-stroke"
                 />
             )}
-            {/* Hover scrub: hairline + marker on the hovered day. */}
-            {hoverDot && (
-                <>
-                    <line
-                        x1={hoverDot.x}
-                        y1={SPARK_PAD_TOP - 4}
-                        x2={hoverDot.x}
-                        y2={SPARK_H - SPARK_PAD_BOTTOM}
-                        className="stroke-slate-200"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                    />
+            {/* Today's marker on each line (the hovered day while scrubbing), ringed in the surface color. */}
+            {lines.map(({ key, s: line, fill }) => {
+                const dot = line ? line.dots[hovered ?? line.dots.length - 1] : undefined;
+                return dot ? (
                     <circle
-                        cx={hoverDot.x}
-                        cy={hoverDot.y}
-                        r="3"
-                        fill="currentColor"
-                        className="stroke-white"
+                        key={key}
+                        cx={dot.x}
+                        cy={dot.y}
+                        r={hovered != null ? 3 : 2.5}
+                        className={cn(fill, "stroke-white")}
                         strokeWidth="1.5"
                     />
-                </>
-            )}
-            {/* End-of-series marker (today), ringed in the surface color. */}
-            {endDot && hovered == null && (
-                <circle
-                    cx={endDot.x}
-                    cy={endDot.y}
-                    r="2.5"
-                    fill="currentColor"
-                    className="stroke-white"
-                    strokeWidth="1.5"
-                />
-            )}
+                ) : null;
+            })}
             {/* Invisible per-day hit columns driving the scrub. */}
             {n >= 2 &&
                 points.map((_, i) => (

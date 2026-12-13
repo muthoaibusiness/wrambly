@@ -17,6 +17,8 @@ type AnalyticsRepository interface {
 	// Warmup analytics
 	GetWarmupStats(ctx context.Context, orgID uuid.UUID, emailAccountID *uuid.UUID, from, to time.Time) ([]models.WarmupDailyStats, *errx.Error)
 	GetWarmupStatsForAccounts(ctx context.Context, orgID uuid.UUID, emailIDs []uuid.UUID, from, to time.Time) ([]models.WarmupDailyStats, *errx.Error)
+	// GetWarmupMailboxStats is one row per workspace mailbox with warmup activity in the range, most sends first.
+	GetWarmupMailboxStats(ctx context.Context, orgID uuid.UUID, from, to time.Time) ([]models.WarmupMailboxStats, *errx.Error)
 
 	// Campaign analytics. A nil period is the campaign's whole history; a
 	// period scopes the performance figures to the sends inside it.
@@ -143,6 +145,62 @@ func (r *analyticsRepository) GetWarmupStatsForAccounts(ctx context.Context, org
 	}
 
 	return stats, nil
+}
+
+func (r *analyticsRepository) GetWarmupMailboxStats(ctx context.Context, orgID uuid.UUID, from, to time.Time) ([]models.WarmupMailboxStats, *errx.Error) {
+	// Same sources and day bounds as GetWarmupStatsForAccounts, grouped by mailbox, so the rows add up to its daily series.
+	query := `
+		WITH sent AS (
+			SELECT ws.email_account_id,
+				SUM(ws.emails_sent) AS emails_sent,
+				SUM(ws.emails_replied) AS emails_replied,
+				COUNT(*) AS days_active
+			FROM warmup_statistics ws
+			JOIN email_accounts ea ON ea.id = ws.email_account_id
+			WHERE ea.organization_id = $1 AND ws.date >= $2 AND ws.date <= $3
+			GROUP BY ws.email_account_id
+		),
+		received AS (
+			SELECT wr.email_account_id, COUNT(*) AS emails_received
+			FROM warmup_received wr
+			JOIN email_accounts ea ON ea.id = wr.email_account_id
+			WHERE ea.organization_id = $1
+			  AND wr.created_at >= $2::timestamptz
+			  AND wr.created_at < ($3::timestamptz + interval '1 day')
+			GROUP BY wr.email_account_id
+		)
+		SELECT ea.id, ea.email,
+			COALESCE(s.emails_sent, 0), COALESCE(s.emails_replied, 0),
+			COALESCE(r.emails_received, 0), COALESCE(s.days_active, 0)
+		FROM email_accounts ea
+		LEFT JOIN sent s ON s.email_account_id = ea.id
+		LEFT JOIN received r ON r.email_account_id = ea.id
+		WHERE ea.organization_id = $1
+		  AND (s.email_account_id IS NOT NULL OR r.email_account_id IS NOT NULL)
+		ORDER BY COALESCE(s.emails_sent, 0) DESC, ea.email ASC
+	`
+	params := []any{orgID, from, to}
+
+	rows, err := r.DB.Query(ctx, query, params...)
+	if err != nil {
+		db.CaptureError(err, query, params, "query")
+		return nil, errx.InternalError()
+	}
+	defer rows.Close()
+
+	out := make([]models.WarmupMailboxStats, 0)
+	for rows.Next() {
+		var m models.WarmupMailboxStats
+		if err := rows.Scan(&m.EmailAccountID, &m.Email, &m.EmailsSent, &m.EmailsReplied, &m.EmailsReceived, &m.DaysActive); err != nil {
+			db.CaptureError(err, "", nil, "scan")
+			return nil, errx.InternalError()
+		}
+		if m.EmailsSent > 0 {
+			m.ReplyRate = float64(m.EmailsReplied) / float64(m.EmailsSent) * 100
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // machineClicksCount counts the (step, contact) pairs whose clicks were ALL

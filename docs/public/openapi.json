@@ -16376,6 +16376,95 @@
         }
       }
     },
+    "/analytics/warmup/overview": {
+      "get": {
+        "operationId": "analytics_warmup_overview",
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get workspace warmup overview",
+        "description": "The workspace's warmup summary and per-day series over a date range, plus one row per mailbox that had warmup activity in it, in one request.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Range start (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Range end (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace warmup overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarmupOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient permissions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/analytics/warmup/placement": {
       "get": {
         "operationId": "analytics_warmup_placement",
@@ -74013,6 +74102,74 @@
             "items": {
               "$ref": "#/components/schemas/WarmupDayPoint"
             }
+          }
+        }
+      },
+      "WarmupOverview": {
+        "type": "object",
+        "description": "Workspace warmup over a date range: the same summary and daily series as WarmupAnalytics, plus one row per mailbox with activity in the range.",
+        "required": [
+          "date_range",
+          "summary",
+          "daily_stats",
+          "mailboxes"
+        ],
+        "properties": {
+          "date_range": {
+            "$ref": "#/components/schemas/DateRange"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/WarmupSummary"
+          },
+          "daily_stats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarmupDayPoint"
+            }
+          },
+          "mailboxes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarmupMailboxStats"
+            }
+          }
+        }
+      },
+      "WarmupMailboxStats": {
+        "type": "object",
+        "required": [
+          "email_account_id",
+          "email",
+          "emails_sent",
+          "emails_replied",
+          "emails_received",
+          "reply_rate",
+          "days_active"
+        ],
+        "properties": {
+          "email_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "emails_sent": {
+            "type": "integer"
+          },
+          "emails_replied": {
+            "type": "integer"
+          },
+          "emails_received": {
+            "type": "integer"
+          },
+          "reply_rate": {
+            "type": "number",
+            "description": "Percentage of sends that were replied to."
+          },
+          "days_active": {
+            "type": "integer",
+            "description": "Days in the range with a warmup statistics row."
           }
         }
       },
