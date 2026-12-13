@@ -15,6 +15,7 @@ import {
     UsersIcon,
 } from "lucide-react";
 import { campaignDisplayLabel, isIdleCampaign } from "@/components/app/campaigns/status";
+import SendingOffBanner from "@/components/app/campaigns/SendingOffBanner";
 import useCampaign from "@/lib/api/hooks/app/campaigns/useCampaign";
 import useStartCampaign from "@/lib/api/hooks/app/campaigns/useStartCampaign";
 import useStopCampaign from "@/lib/api/hooks/app/campaigns/useStopCampaign";
@@ -213,6 +214,7 @@ export default function CampaignLayout() {
                 </div>
 
                 <UndeliverableBanner campaignId={campaign.id} status={status} />
+                <SendingOffBanner campaignId={campaign.id} status={status} sendingEnabled={campaign.sending_enabled} />
                 <ReviewWaitingBanner
                     campaignId={campaign.id}
                     // On Steps, each email step's Review tab already lists who waits, when there is one.

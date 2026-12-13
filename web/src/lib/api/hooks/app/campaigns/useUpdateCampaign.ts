@@ -11,6 +11,7 @@ function predictable(campaign: Partial<Campaign>): Partial<Campaign> {
     if (campaign.name !== undefined) out.name = campaign.name;
     if (campaign.description !== undefined) out.description = campaign.description;
     if (campaign.folders !== undefined) out.folders = campaign.folders;
+    if (campaign.sending_enabled !== undefined) out.sending_enabled = campaign.sending_enabled;
     return out;
 }
 
