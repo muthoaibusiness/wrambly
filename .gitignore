@@ -120,3 +120,13 @@ compliance/
 
 # Local Cloudflare Worker dev state (wrangler dev)
 .wrangler/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+.context-markers/
+.agent/.nav-temp/
+.agent/.nav-runtime-state.json
+.agent/.nav-runtime-state.lock
+.agent/.nav-rejects.jsonl
+.agent/.nav-config.local.json
+.agent/onboarding/

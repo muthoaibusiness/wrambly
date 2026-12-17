@@ -98,6 +98,8 @@ export default function UniboxPage() {
   const urlScope = routeParams.scope ?? "inbox";
   const urlThread = routeParams.threadId ?? null;
   const urlScopeRef = searchParams.get("ref");
+  // The picked mailbox: folder rows apply on top of it. Absent means every mailbox.
+  const urlMailbox = searchParams.get("mb");
 
   // The contact rail is a flex sibling inside the thread pane, so the thread's
   // reserve has to include it whenever it is actually showing.
@@ -163,20 +165,21 @@ export default function UniboxPage() {
   // goTo writes the URL by merging the requested changes over the current path
   // (an omitted field keeps its current value; pass null to clear).
   const goTo = React.useCallback(
-    (next: { scope?: string; threadId?: string | null; ref?: string | null }) => {
+    (next: { scope?: string; threadId?: string | null; ref?: string | null; mailbox?: string | null }) => {
       const scope = next.scope ?? urlScope;
       const threadId =
         next.threadId === undefined ? urlThread : next.threadId;
       const ref = next.ref === undefined ? urlScopeRef : next.ref;
+      const mb = next.mailbox === undefined ? urlMailbox : next.mailbox;
       navigate({
         to: "/app/unibox/{-$scope}/{-$threadId}",
         params: { scope: scope || "all", threadId: threadId || undefined },
-        search: { ref: ref || undefined },
+        search: { ref: ref || undefined, mb: mb || undefined },
         replace: true,
         resetScroll: false,
       });
     },
-    [navigate, urlScope, urlThread, urlScopeRef],
+    [navigate, urlScope, urlThread, urlScopeRef, urlMailbox],
   );
 
   // Keep the open thread in sync between the URL (deep-linkable) and the store
@@ -279,6 +282,11 @@ export default function UniboxPage() {
     },
     [goTo],
   );
+  // Picking a mailbox keeps the open folder; null goes back to every mailbox.
+  const setMailbox = React.useCallback(
+    (id: string | null) => goTo({ mailbox: id, threadId: null }),
+    [goTo],
+  );
 
   // The same as Escape on the list: the store moves, the reconciler above
   // clears the URL.
@@ -363,17 +371,18 @@ export default function UniboxPage() {
         default:
           break;
       }
+      if (urlMailbox && scope.kind !== "mailbox" && scope.kind !== "tag") next.accountIds = [urlMailbox];
       return next;
     },
-    [scope, viewCategoriesData],
+    [scope, viewCategoriesData, urlMailbox],
   );
   const scopeBase = React.useMemo(() => paramsForScope("newest"), [paramsForScope]);
   const { params, baseParams, setParams, search, setSearch, keepSearch } =
-    useInboxBrowseState(scopeKey(scope), scopeBase);
+    useInboxBrowseState(`${scopeKey(scope)}|${urlMailbox ?? ""}`, scopeBase);
 
   // ── Scope label for header chip ────────────────────────────────
   const overviewData = overview.data;
-  const scopeLabel = React.useMemo(() => {
+  const scopeName = React.useMemo(() => {
     switch (scope.kind) {
       case "unread":
         return "Unread";
@@ -413,6 +422,8 @@ export default function UniboxPage() {
         return "All mail";
     }
   }, [scope, overviewData]);
+  const pickedEmail = urlMailbox && scope.kind !== "mailbox" ? overviewData?.mailboxes.find((x) => x.id === urlMailbox)?.email : undefined;
+  const scopeLabel = pickedEmail ? `${scopeName} · ${pickedEmail}` : scopeName;
 
   if (!canAccess) {
     return <NoAccess feature="the unified inbox" permissionLabel="Use unified inbox" />;
@@ -447,7 +458,7 @@ export default function UniboxPage() {
             style={{ "--unibox-rail-w": `${renderedRailWidth}px` } as React.CSSProperties}
             className="hidden lg:flex w-[var(--unibox-rail-w)] shrink-0 h-full [&>nav]:border-r-0"
           >
-            <ScopeRail scope={scope} onChange={setScope} social={socialRail} />
+            <ScopeRail scope={scope} onChange={setScope} mailbox={urlMailbox} onMailbox={setMailbox} social={socialRail} />
           </aside>
 
           <div

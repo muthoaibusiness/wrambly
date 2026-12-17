@@ -16,7 +16,7 @@ import type { Tracker } from "./events";
 import { visitorKey } from "./events";
 import type { AnswerValue } from "./fields";
 import { FieldControl } from "./fields";
-import { Turnstile } from "./Turnstile";
+import { Turnstile } from "./Turnstile.tsx";
 import { resetTurnstile } from "./turnstileScript";
 
 type Answers = Record<string, AnswerValue>;

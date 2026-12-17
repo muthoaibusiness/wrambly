@@ -194,6 +194,9 @@ interface ScopeRailProps {
   browseKey?: string;
   scope: UniboxScope;
   onChange: (s: UniboxScope) => void;
+  // The picked mailbox, which the folder rows apply on top of; null is every mailbox.
+  mailbox?: string | null;
+  onMailbox?: (id: string | null) => void;
   // The Social scope, offered when the workspace has a social account.
   social?: { unread: number };
 }
@@ -231,7 +234,7 @@ function undoToast(id: string, message: string, onUndo: () => void) {
   );
 }
 
-export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: ScopeRailProps) {
+export function ScopeRail({ scope, onChange, mailbox, onMailbox, browseKey = "desktop", social }: ScopeRailProps) {
   const overview = useUniboxOverview();
   const data = overview.data;
   const markSeen = useMarkSeen();
@@ -367,8 +370,9 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
     accent: m.unread > 0,
     noun: "mailbox",
     search: `${m.email} ${m.name}`,
-    onOpen: () => onChange({ kind: "mailbox", mailboxId: m.id }),
-  })), [mailboxes, onChange]);
+    onOpen: () => (onMailbox ? onMailbox(m.id) : onChange({ kind: "mailbox", mailboxId: m.id })),
+  })), [mailboxes, onChange, onMailbox]);
+  const pickedMailbox = mailbox ? mailboxes?.find((m) => m.id === mailbox) : undefined;
 
   const labelRows = React.useMemo<RailRow[]>(() => (categories ?? []).map((c) => ({
     key: `category:${c.id}`,
@@ -709,6 +713,39 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
           onKeyDown={onRailKeyDown}
           className="h-full w-full bg-white border-r border-slate-200 overflow-y-auto py-3"
         >
+          {onMailbox && (mailboxes?.length ?? 0) > 0 && (
+            <div className="px-3 pb-2">
+              <PopoverMenu>
+                <PopoverMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Mailbox: ${pickedMailbox?.email ?? "All mailboxes"}`}
+                    className={cn(
+                      "flex w-full items-center gap-2 h-8 rounded-md border px-2 text-[12.5px] transition-colors",
+                      pickedMailbox
+                        ? "border-sky-200 bg-sky-50 text-sky-800 hover:border-sky-300"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",
+                    )}
+                  >
+                    <MailOpenIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate flex-1 min-w-0 text-left">{pickedMailbox?.email ?? "All mailboxes"}</span>
+                    <ChevronsUpDownIcon className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                  </button>
+                </PopoverMenuTrigger>
+                <PopoverMenuContent minWidth={240} className="max-h-[min(360px,calc(100dvh-16px))]">
+                  <PopoverMenuItem selected={!pickedMailbox} onSelect={() => onMailbox(null)}>
+                    All mailboxes
+                  </PopoverMenuItem>
+                  <PopoverMenuSeparator />
+                  {mailboxes?.map((m) => (
+                    <PopoverMenuItem key={m.id} selected={m.id === mailbox} onSelect={() => onMailbox(m.id)}>
+                      {m.email}
+                    </PopoverMenuItem>
+                  ))}
+                </PopoverMenuContent>
+              </PopoverMenu>
+            </div>
+          )}
           {/* Collapses when there are no drafts. */}
           <div className="px-3 pb-2 empty:hidden">
             {!readOnly && <ComposeDraftsItem />}
